@@ -352,7 +352,13 @@ def build_index(
         shutil.copyfile(fasta, local_fasta)
     runner.run(
         "bowtie2-build",
-        ["--threads", str(runner.config.threads), "-q", local_fasta.name, index_prefix],
+        [
+            "--threads",
+            str(runner.config.build_threads),
+            "-q",
+            local_fasta.name,
+            index_prefix,
+        ],
     )
     return workdir / index_prefix
 

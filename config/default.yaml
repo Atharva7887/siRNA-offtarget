@@ -76,7 +76,10 @@ enumeration:
       tag: "2.5.5--h63e9258_2"
       # Pinned by digest: a tag can be re-pushed, a digest cannot.
       digest: "sha256:d1f46765ab7c21ac43c5ae12f7291b80d2e07f2aba5d277eb3db5534c3f26eed"
-      threads: 1                  # >1 reorders output; keep at 1 for byte-identical runs
+      threads: 1                  # >1 reorders SAM output; keep at 1 for stable runs
+      # Safe to raise: the built index depends only on the input sequence, not on how
+      # many threads assembled it. Only alignment output order is thread-sensitive.
+      build_threads: 8
       seed: 1734
       # Short-read sensitivity settings. Defaults are tuned for 100nt+ reads and will
       # silently miss 21-mer hits.

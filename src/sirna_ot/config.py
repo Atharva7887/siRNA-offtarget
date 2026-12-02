@@ -108,7 +108,14 @@ class Bowtie2Config(_Base):
     image: str = "quay.io/biocontainers/bowtie2"
     tag: str = "2.5.5--h63e9258_2"
     digest: str | None = None
+    # Alignment threads. MUST stay 1: with >1, bowtie2 emits alignments in
+    # completion order, so the SAM file differs run to run. We re-sort the candidate
+    # table anyway, but a stable intermediate is worth more than the speed here.
     threads: int = 1
+    # Index-build threads. Safe to raise: bowtie2-build's output index is determined
+    # by the input sequence alone, not by how many threads assembled it. This is a
+    # one-off cost of tens of minutes on a full transcriptome, so it is worth taking.
+    build_threads: int = 8
     seed: int = 1734
     seed_length: int = 10
     seed_mismatches: int = 1

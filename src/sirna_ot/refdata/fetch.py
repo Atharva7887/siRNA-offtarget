@@ -13,7 +13,7 @@ import gzip
 import hashlib
 import os
 import tempfile
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Callable, Iterable
 
@@ -26,6 +26,10 @@ from sirna_ot.refdata.sources import RefFile, resolve_files
 
 #: Generic client identity. Deliberately carries no user, project or contact details.
 USER_AGENT = "sirna-ot/0.1 (reference fetcher)"
+
+#: Byte-range size for parallel downloads. Small enough that a slow connection cannot
+#: strand the whole transfer behind it; large enough that per-request overhead is noise.
+CHUNK_SIZE = 4 << 20
 
 ProgressFn = Callable[[str, int, int | None], None]
 
@@ -83,34 +87,43 @@ def _download_parallel(
     total: int,
     connections: int,
     progress: ProgressFn | None = None,
+    chunk_size: int = CHUNK_SIZE,
 ) -> tuple[str, int]:
-    """Download ``url`` in parallel byte ranges, then concatenate in order.
+    """Download ``url`` as many small byte ranges pulled from a work queue.
 
-    EBI throttles per connection rather than per client, so a handful of ranges is
-    several times faster than one stream. The parts are reassembled strictly in index
-    order and the result is hashed as a whole, so the output is byte-identical to a
-    serial download regardless of the order the ranges completed in.
+    EBI throttles per connection rather than per client, so several ranges in parallel
+    are much faster than one stream.
+
+    The ranges are deliberately **small and numerous** rather than one slice per
+    connection. With one big slice each, the fast connections finish early and go idle
+    while the slowest one tails off alone — measured in practice as a drop from six
+    active connections to two, and from ~400 KiB/s back to ~34 KiB/s. A work queue
+    keeps every worker busy until the very end, so the straggler is bounded by one
+    chunk rather than one sixth of the file.
+
+    Parts are reassembled strictly in index order and the result is hashed as a whole,
+    so the output is byte-identical to a serial download regardless of completion order.
     """
     destination.parent.mkdir(parents=True, exist_ok=True)
-    span = (total + connections - 1) // connections
     jobs = []
-    for index in range(connections):
-        start = index * span
-        if start >= total:
-            break
-        end = min(start + span, total) - 1
+    index = 0
+    start = 0
+    while start < total:
+        end = min(start + chunk_size, total) - 1
         jobs.append((index, start, end))
+        index += 1
+        start = end + 1
 
     scratch = Path(tempfile.mkdtemp(dir=str(destination.parent), prefix=".parts-"))
     try:
         parts = {index: scratch / f"part-{index:04d}" for index, _, _ in jobs}
         done = 0
         with ThreadPoolExecutor(max_workers=connections) as pool:
-            futures = {
-                pool.submit(_fetch_range, url, start, end, parts[index]): index
+            futures = [
+                pool.submit(_fetch_range, url, start, end, parts[index])
                 for index, start, end in jobs
-            }
-            for future, index in futures.items():
+            ]
+            for future in as_completed(futures):
                 done += future.result()
                 if progress:
                     progress(destination.name, min(done, total), total)
