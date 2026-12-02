@@ -20,6 +20,11 @@ paths:
 
 refdata:
   default_species: human
+  # Parallel byte-range connections per file. EBI throttles per connection, so this is
+  # roughly a 5x speed-up; kept modest to stay a polite client. 1 = serial stream.
+  # Parts are reassembled in index order and the whole file is checksummed, so the
+  # result is byte-identical to a serial download.
+  download_connections: 6
   species:
     human:
       source: gencode

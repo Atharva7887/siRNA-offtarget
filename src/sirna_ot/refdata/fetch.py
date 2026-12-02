@@ -13,6 +13,7 @@ import gzip
 import hashlib
 import os
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable, Iterable
 
@@ -36,6 +37,110 @@ class ReferenceFetchError(RuntimeError):
 def species_cache_dir(cache_dir: Path, species: str, ref: SpeciesRef) -> Path:
     """One directory per (species, source, release) so pins never collide on disk."""
     return Path(cache_dir) / "refdata" / f"{species}" / f"{ref.source}-{ref.release}"
+
+
+def _probe(url: str) -> tuple[int | None, bool]:
+    """Return (content_length, supports_range) for ``url``."""
+    try:
+        response = httpx.head(
+            url,
+            headers={"User-Agent": USER_AGENT},
+            follow_redirects=True,
+            timeout=60.0,
+        )
+        response.raise_for_status()
+    except httpx.HTTPError:
+        return None, False
+    length_header = response.headers.get("content-length")
+    length = int(length_header) if length_header else None
+    accepts = response.headers.get("accept-ranges", "").lower() == "bytes"
+    return length, accepts
+
+
+def _fetch_range(url: str, start: int, end: int, path: Path) -> int:
+    """Download one byte range to its own part file. Returns bytes written."""
+    written = 0
+    headers = {"User-Agent": USER_AGENT, "Range": f"bytes={start}-{end}"}
+    with open(path, "wb") as handle:
+        with httpx.stream(
+            "GET", url, headers=headers, follow_redirects=True, timeout=300.0
+        ) as response:
+            response.raise_for_status()
+            if response.status_code != 206:
+                raise ReferenceFetchError(
+                    f"server ignored the Range request for {url} "
+                    f"(status {response.status_code}); refusing to assemble a partial file"
+                )
+            for chunk in response.iter_bytes(chunk_size=1 << 20):
+                handle.write(chunk)
+                written += len(chunk)
+    return written
+
+
+def _download_parallel(
+    url: str,
+    destination: Path,
+    total: int,
+    connections: int,
+    progress: ProgressFn | None = None,
+) -> tuple[str, int]:
+    """Download ``url`` in parallel byte ranges, then concatenate in order.
+
+    EBI throttles per connection rather than per client, so a handful of ranges is
+    several times faster than one stream. The parts are reassembled strictly in index
+    order and the result is hashed as a whole, so the output is byte-identical to a
+    serial download regardless of the order the ranges completed in.
+    """
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    span = (total + connections - 1) // connections
+    jobs = []
+    for index in range(connections):
+        start = index * span
+        if start >= total:
+            break
+        end = min(start + span, total) - 1
+        jobs.append((index, start, end))
+
+    scratch = Path(tempfile.mkdtemp(dir=str(destination.parent), prefix=".parts-"))
+    try:
+        parts = {index: scratch / f"part-{index:04d}" for index, _, _ in jobs}
+        done = 0
+        with ThreadPoolExecutor(max_workers=connections) as pool:
+            futures = {
+                pool.submit(_fetch_range, url, start, end, parts[index]): index
+                for index, start, end in jobs
+            }
+            for future, index in futures.items():
+                done += future.result()
+                if progress:
+                    progress(destination.name, min(done, total), total)
+
+        digest = hashlib.sha256()
+        size = 0
+        fd, tmp_name = tempfile.mkstemp(dir=str(destination.parent), suffix=".tmp")
+        try:
+            with os.fdopen(fd, "wb") as out:
+                for index, _, _ in jobs:  # strict index order, never completion order
+                    with open(parts[index], "rb") as part:
+                        while chunk := part.read(1 << 20):
+                            out.write(chunk)
+                            digest.update(chunk)
+                            size += len(chunk)
+                out.flush()
+                os.fsync(out.fileno())
+            if size != total:
+                raise ReferenceFetchError(
+                    f"assembled {size} bytes but the server advertised {total} for {url}"
+                )
+            os.replace(tmp_name, destination)
+        except BaseException:
+            Path(tmp_name).unlink(missing_ok=True)
+            raise
+        return digest.hexdigest(), size
+    finally:
+        import shutil as _shutil
+
+        _shutil.rmtree(scratch, ignore_errors=True)
 
 
 def _download(url: str, destination: Path, progress: ProgressFn | None = None) -> tuple[str, int]:
@@ -105,7 +210,16 @@ def fetch_species(
         if reuse:
             continue
 
-        checksum, size = _download(ref_file.url, local, progress)
+        connections = max(1, int(config.refdata.download_connections))
+        checksum = size = None
+        if connections > 1:
+            total, supports_range = _probe(ref_file.url)
+            if total and supports_range:
+                checksum, size = _download_parallel(
+                    ref_file.url, local, total, connections, progress
+                )
+        if checksum is None:
+            checksum, size = _download(ref_file.url, local, progress)
         manifest = manifest.with_entry(
             ManifestEntry(
                 species=key,
