@@ -1,0 +1,22 @@
+# Byte-identical reproducibility (§1.4) must survive a clone.
+#
+# Without this, git's autocrlf on Windows rewrites line endings on checkout, so the
+# same commit yields different bytes on different machines and file hashes stop
+# matching across the team. Force LF for everything textual.
+* text=auto eol=lf
+
+*.py    text eol=lf
+*.yaml  text eol=lf
+*.yml   text eol=lf
+*.toml  text eol=lf
+*.md    text eol=lf
+*.tsv   text eol=lf
+*.json  text eol=lf
+*.fa    text eol=lf
+*.sam   text eol=lf
+
+# Reference data and indices are binary; never touch them.
+*.gz      binary
+*.bt2     binary
+*.bt2l    binary
+*.parquet binary
