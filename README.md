@@ -1,0 +1,140 @@
+# sirna-offtarget
+
+Hybridisation-dependent siRNA off-target prediction.
+
+| Level | Question | Status |
+|---|---|---|
+| 1 | Could the guide bind an unintended transcript? | **Phase 1 — built.** Deterministic. No ML. |
+| 2 | Of those candidates, which transcripts measurably fall? | Not started. This is what we predict. |
+| 3 | Does that silencing change a pathway or phenotype? | Out of scope. |
+
+Level 1 over-produces by design. The commercial value is in **cutting the candidate
+list at a fixed, high recall of true off-targets** — that is Level 2's job, and nothing
+in this repo does it yet.
+
+## Status
+
+Phase 1 only: reference acquisition + pinning, and the enumeration engine. No baselines,
+no labels, no features, no models.
+
+## Quick start
+
+```bash
+uv venv --python 3.11
+uv pip install -e ".[dev]"
+
+.venv/Scripts/python -m pytest              # all tests
+.venv/Scripts/python -m pytest -m "not docker"   # no daemon needed
+```
+
+Tests marked `docker` need a running daemon and pull a digest-pinned bowtie2 image.
+
+## Two modes
+
+Switching from public to client data is a config change and nothing else (`§0`).
+
+| Mode | File | Data |
+|---|---|---|
+| A — now | `config/mode_public.yaml` | Public references, local disk |
+| B — later | `config/mode_client.yaml` | Client's own AWS account |
+
+Mode B deliberately fails to load until its bucket is filled in, so client artefacts can
+never be silently written to a local disk. No credentials live in config: they come from
+the ambient AWS credential chain.
+
+## What is pinned
+
+Nothing resolves to "latest" — the config validator rejects the string outright.
+
+| Species | Source | Release | Assembly |
+|---|---|---|---|
+| human | GENCODE | 50 | GRCh38 |
+| mouse | GENCODE | M38 | GRCm39 |
+| rat | Ensembl | 116 | GRCr8 |
+| cynomolgus | Ensembl | 116 | Macaca_fascicularis_6.0 |
+
+bowtie2 is pinned by **image digest**, not tag, because a tag can be re-pushed.
+
+## The two enumeration routes
+
+**Seed route** (`enumerate/seed.py`) — canonical seed-complement sites in 3' UTRs,
+typed `8mer` / `7mer-m8` / `7mer-A1` / `6mer` by the TargetScan convention. Pure
+functions, no I/O, tested against hand-worked examples.
+
+**Near-match route** (`enumerate/align.py`) — the full guide against whole transcripts
+via bowtie2, with `--nofw` so every hit is a genuine complementary site rather than an
+incidental sequence identity.
+
+Both strands are assessed separately. Where a passenger sequence is not supplied we fall
+back to `reverse_complement(guide)` and **record that we did** — real duplexes carry
+overhangs and strand-specific chemistry, so the fallback is an approximation that a
+report must be able to disclose.
+
+### Alignment geometry is kept, not collapsed
+
+Treating mismatch *count* as sufficient is an explicit anti-pattern. Every candidate
+carries:
+
+- **mismatch position and identity**, in **guide 5'→3' coordinates**. bowtie2 reports
+  reverse-strand hits in alignment space, which runs 3'→5' along the guide; reporting
+  those numbers directly would mirror every position, making a seed-region mismatch look
+  like a 3'-end one. `align.py` re-maps them.
+- **G:U wobbles, separately from mismatches, named by which strand carries the G.**
+  bowtie2 has no concept of wobble pairing, so these arrive as ordinary mismatches and
+  are reclassified. It still *charges* them as mismatches, so the score budget carries a
+  configurable wobble allowance — without it, wobble-rich real off-targets fall below
+  threshold and are never reported at all.
+- **bulges, by the strand they sit on.** Penso-Dolfin et al. (2026) found target-side
+  bulges over-represented among real off-targets relative to guide-side ones, so merging
+  the two would discard discriminating signal.
+
+## Reproducibility
+
+The same input regenerates a byte-identical artefact, and this is tested rather than
+asserted — including end-to-end through the real aligner.
+
+Enforced by: LF endings everywhere, sorted-key JSON, one fixed float format, explicit
+column order, a total sort on the candidate table, single-threaded alignment with a
+fixed seed, and atomic writes.
+
+The manifest has **two identities**, and conflating them would break this:
+
+- `content_hash` covers only what determines the result — species, source, release,
+  assembly, role, SHA256. Re-downloading the same release, or using a mirror, must not
+  change it.
+- `retrieved_utc` and `url` are provenance: recorded and auditable, but not part of the
+  identity.
+
+Downstream artefacts cite `content_hash`. Every run also writes a provenance JSON with
+the pipeline commit, **whether the working tree was dirty**, parameters, seeds and the
+candidate-table hash.
+
+## Layout
+
+Follows the build prompt's layout. Three modules were added that it did not name:
+
+| Added | Why |
+|---|---|
+| `canonical.py` | Byte-identical output is a property of *how* files are written; centralised so no module can quietly break it. |
+| `nucleic.py` | Sequence primitives. Named to avoid collision with the Phase-4 `features/sequence.py`. |
+| `refdata/extract.py`, `enumerate/run.py` | 3' UTR extraction and orchestration. Keeps `seed.py` and `align.py` free of I/O and config so they stay directly unit-testable. |
+
+## Known gaps
+
+- **3' UTR extraction works for GENCODE only.** GENCODE `pc_transcripts` headers carry
+  explicit `UTR3:` spans; Ensembl cDNA FASTA does not, so rat and cynomolgus need GTF
+  parsing. Raises `NotImplementedError` with that explanation rather than returning an
+  empty result. The near-match route works for all four species today.
+- **No real transcriptome has been run yet.** Correctness is established on fixtures
+  with planted sites. Runtime and memory on full GENCODE v50 are unmeasured.
+- **R is not installed** on the current build machine; SeedMatchR (Phase 3) will need it.
+- **`third_party/LICENCES.md` has two open questions** needing human sign-off: the
+  bowtie2 GPL process-boundary rationale, and ViennaRNA's commercial terms.
+
+## Principles this repo is held to
+
+1. Rows are not samples — splits are at compound or project level, never random rows.
+2. A batch-only negative control is mandatory and appears in every evaluation.
+3. Enumeration is deterministic, never dressed up as ML.
+4. Everything versioned and reproducible.
+5. Licence-check every third-party component before it touches a commercial path.

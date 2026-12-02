@@ -1,0 +1,25 @@
+# Mode B — the client's private data, in THEIR AWS account.
+# Switching modes must require no code change beyond selecting this file (§0).
+#
+# NO SECRETS IN THIS FILE, EVER. Credentials come from the ambient AWS credential chain
+# (instance role / SSO profile / environment), never from config.
+schema_version: 1
+mode: client
+
+paths:
+  # Local scratch only. Durable artefacts go to S3 via the storage block below.
+  data_dir: data
+  cache_dir: data/cache
+  index_dir: data/index
+  reports_dir: reports
+
+storage:
+  backend: s3
+  # Filled in at engagement time. Left empty deliberately: the loader fails loudly
+  # rather than silently writing client artefacts to a local disk.
+  bucket: ""
+  prefix: ""
+  region: ""
+  # Server-side encryption is required for client data.
+  sse: "aws:kms"
+  kms_key_id: ""

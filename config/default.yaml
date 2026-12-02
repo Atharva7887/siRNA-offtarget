@@ -1,0 +1,103 @@
+# Base configuration. Mode files layer on top of this and override by deep merge.
+# NOTHING here may be hardcoded in source (anti-pattern §10): reference builds, Tm cut-offs
+# and POTS thresholds all live in config and are recorded in every report.
+schema_version: 1
+mode: default
+
+determinism:
+  # Global seed. Every stochastic component draws from this and records it.
+  seed: 1734
+  # Byte-identical output requires one canonical float format everywhere.
+  float_format: "%.6g"
+  # Line ending used for every generated artefact, on every platform.
+  newline: "\n"
+
+paths:
+  data_dir: data
+  cache_dir: data/cache
+  index_dir: data/index
+  reports_dir: reports
+
+refdata:
+  default_species: human
+  species:
+    human:
+      source: gencode
+      lineage: human          # GENCODE FTP lineage directory
+      release: "50"           # pinned; never "latest" (§3.1)
+      assembly: GRCh38
+    mouse:
+      source: gencode
+      lineage: mouse
+      release: "M38"
+      assembly: GRCm39
+    # Tox-species comparison (§3.1). GENCODE covers human+mouse only, so rat and
+    # cynomolgus come from Ensembl. The species schema is parameterised from day one.
+    rat:
+      source: ensembl
+      release: "116"
+      assembly: GRCr8
+      ensembl_species: rattus_norvegicus
+    cynomolgus:
+      source: ensembl
+      release: "116"
+      assembly: Macaca_fascicularis_6.0
+      ensembl_species: macaca_fascicularis
+
+enumeration:
+  seed:
+    # Guide-strand positions, 1-based inclusive, 5'->3' (§3.2).
+    start: 2
+    end: 8
+  site_classes: ["8mer", "7mer-m8", "7mer-A1", "6mer"]
+
+  near_match:
+    # Full-guide near-perfect-match search over full transcripts (§3.3).
+    max_mismatches: 3
+    # Search headroom only: bowtie2 scores a G:U wobble as a mismatch, so without this
+    # a hit with 3 mismatches plus a wobble falls below threshold and is never seen.
+    # Real limits are enforced after parsing, not by the aligner.
+    wobble_budget: 2
+    allow_bulges: true
+    max_bulges: 1
+    max_bulge_length: 1
+    # Both strands assessed separately. ICH S13 expects full-length components to be
+    # assessed; dropping the passenger strand requires written justification (§3.3).
+    assess_strands: ["guide", "passenger"]
+    backend: bowtie2
+    bowtie2:
+      runner: docker              # docker | wsl | native
+      image: "quay.io/biocontainers/bowtie2"
+      tag: "2.5.5--h63e9258_2"
+      # Pinned by digest: a tag can be re-pushed, a digest cannot.
+      digest: "sha256:d1f46765ab7c21ac43c5ae12f7291b80d2e07f2aba5d277eb3db5534c3f26eed"
+      threads: 1                  # >1 reorders output; keep at 1 for byte-identical runs
+      seed: 1734
+      # Short-read sensitivity settings. Defaults are tuned for 100nt+ reads and will
+      # silently miss 21-mer hits.
+      seed_length: 10             # -L
+      seed_mismatches: 1          # -N
+      seed_interval: "C,1,0"      # -i
+      effort_D: 25
+      effort_R: 4
+
+output:
+  # Column order is fixed and explicit so output is byte-identical across pandas versions.
+  candidate_table_columns:
+    - species
+    - assessed_strand
+    - query_id
+    - transcript_id
+    - gene_id
+    - gene_name
+    - evidence
+    - site_class
+    - region
+    - region_start
+    - region_end
+    - n_mismatches
+    - n_wobbles
+    - n_bulges
+    - mismatch_detail
+    - wobble_detail
+    - bulge_detail

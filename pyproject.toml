@@ -1,0 +1,34 @@
+[project]
+name = "sirna-ot"
+version = "0.1.0"
+description = "Hybridisation-dependent siRNA off-target prediction (Level 1 enumeration + Level 2 scoring)"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=1.26",
+    "pandas>=2.2",
+    "pyyaml>=6.0",
+    "pydantic>=2.7",
+    "httpx>=0.27",
+    "biopython>=1.83",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+sirna-ot = "sirna_ot.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/sirna_ot"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+markers = [
+    "docker: requires a working Docker daemon and the pinned bowtie2 image",
+    "network: performs real network I/O against GENCODE/Ensembl",
+]

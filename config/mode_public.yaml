@@ -1,0 +1,14 @@
+# Mode A — public data. Develop, test, benchmark.
+# This is the mode used for all current work; the client's data is not in hand.
+schema_version: 1
+mode: public
+
+paths:
+  data_dir: data
+  cache_dir: data/cache
+  index_dir: data/index
+  reports_dir: reports
+
+storage:
+  backend: local
+  # No credentials of any kind belong in this file.

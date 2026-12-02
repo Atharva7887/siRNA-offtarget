@@ -1,0 +1,24 @@
+# Data and generated artefacts are never committed.
+data/
+reports/
+*.log
+
+# Third-party clones are git-ignored; only the licence register is tracked.
+third_party/*
+!third_party/LICENCES.md
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Editors / OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
