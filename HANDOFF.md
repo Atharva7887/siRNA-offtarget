@@ -15,40 +15,45 @@ Continuity file for picking up this project in a new session. Updated **2026-12-
 > PYTHONPATH=<worktree>/src C:/IndiskaAI/siRNA/sirna-offtarget/.venv/Scripts/python -m pytest -q -m "not docker"
 > ```
 
-## ⏳ IN FLIGHT
+## ⏳ IN FLIGHT  (updated 2026-12-03, session handover)
 
-**Phase 4 Structure-family ablation**, re-running at 200k rows (a 400k run was reaped
-by the harness under system memory pressure -- not a code fault):
+### 1. Structure-family ablation -- RUNNING
 
 ```bash
-python scripts/ablate_structure.py --accessibility data/work/accessibility.tsv   --max-rows 200000 --folds 4 --resamples 200 --splits project,compound   --out reports/ablation_structure_split.json
+python scripts/ablate_structure.py --accessibility data/work/accessibility.tsv   --max-rows 200000 --folds 4 --resamples 200 --splits project,compound   --out reports/ablation_structure_split.json    # -> reports/ablation_run3.log
 ```
 
-Expensive inputs already cached, do NOT recompute:
-- `data/work/accessibility.tsv` -- 18 min RNAplfold fold, 9,122 transcripts, 3.49M
-  values, coordinates verified (99.9% of site keys resolve).
-- `reports/ablation_structure.json` + `reports/ablation_run.log` -- the FIRST ablation,
-  before presence and accessibility were separated. Keep for comparison.
+~25 min. Check `reports/ablation_run3.log` (stdout is block-buffered, so it stays
+empty until the end). **Do not recompute `data/work/accessibility.tsv`** -- 18 min of
+RNAplfold, 9,122 transcripts, 3.49M values, coordinates verified.
 
-### The finding so far, and the trap in it
+**The number to read:** `all` vs `without_accessibility`, and `only_accessibility`
+(5 columns, no seed information). Two earlier runs were confounded or ran stale code;
+their logs are kept for comparison but **do not quote them**:
 
-The first run looked like target accessibility contributed **+0.10 AUROC** and 12.1x
-candidate reduction vs sequence's 3.5x. **It did not.** The coefficients showed
-`struct_present` (+0.299) -- a *seed-site indicator* -- carrying the weight, while the
-two direct accessibility measures were ~0 (`struct_site_acc_max` +0.003) or pointed
-against the hypothesis (`struct_site_acc_mean` -0.077). That is the seed signal already
-measured at RR 2.85 in `docs/recall_ceiling.md`, credited to structure by a mislabelled
-feature family.
+| log | what it really was |
+|---|---|
+| `ablation_run.log` (400k) | presence+accessibility merged -- measured the SEED |
+| `ablation_run2.log` (200k) | same confound, stale script (patch silently rolled back) |
+| `ablation_run3.log` | the separated run. **This is the one.** |
 
-`StructureFamily` now splits into `presence` and `accessibility` groups (disjoint and
-complete, asserted). The re-run's `without_accessibility` vs `all` is the number that
-actually answers the hypothesis.
+> **Treat any delta under ~0.11 AUROC as noise.** The two confounded runs gave 0.625
+> and 0.735 for the same scorer on different compound subsamples of the same data.
+> That swing is what "9 projects, 20% power" looks like.
 
-**Two results that stand regardless of the re-run:**
-- Sequence features are near-worthless on this data: 112 columns reach AUROC 0.523
-  against a 0.504 batch-only control.
-- The evaluation is UNDERPOWERED and the harness says so: 9 projects give 20% power
-  where 41 are needed.
+### 2. Team briefing deck -- NOT STARTED
+
+User asked for a **slide deck**, **mixed audience** (narrative + decisions up front,
+technical detail later), covering: what we built, what the client has, what the client
+wants, how to build it, steps, workflow, figures. Research was scoped to "targeted gaps
+only" and is **done** -- see §5.3 below. Start with
+`Artifact action="quickstart" intent="slides"`.
+
+### 3. Connectors
+
+**Claude Docs is the only connector actually linked.** Google Docs/Slides, Notion,
+Slack, Atlassian, Box etc. expose only `authenticate` tools -- not connected. Artifacts
+need no connector.
 
 ---
 
@@ -255,6 +260,42 @@ it contributes no labels.** Do not spend time mining it.
 ---
 
 ## 5. Decisions already made — do not relitigate
+
+### 5.3 ⚠ RESEARCH FINDINGS 2026-12-03 -- two corrections
+
+**(a) EternaFold is NOT a drop-in replacement for RNAplfold.** Its licence is clean --
+the LICENSE file at `WaymentSteeleLab/EternaFold` (master) holds two BSD-style blocks
+(CONTRAfold-SE/EternaFold, Stanford; and CONTRAfold, Chuong Do 2006), with **no**
+non-commercial or field-of-use clause, so it does not inherit CONTRAfold's historical
+academic restriction. **But its documented interface computes only GLOBAL partition
+functions and GLOBAL base-pair probabilities.** There is no `-W`/`-L`/`-u` equivalent,
+no windowed mode and no `_lunp`-style output.
+
+That is a capability gap, not adapter work. Our 3' UTRs average ~1,900 nt and reach
+74,707 nt, where global folding is both expensive and biologically wrong -- local
+folding is the whole point. **So "swap EternaFold in before shipping" is not a small
+change**, and the register's CONDITIONAL-on-ship status for ViennaRNA is more costly
+than it looked. Options if accessibility turns out to matter: build local windowing over
+EternaFold ourselves and validate it against RNAplfold; rebuild ViennaRNA with
+`--disable-naview` and get commercial terms in writing; or check RNAstructure (GPL-2),
+which was never assessed for a local mode.
+
+**(b) ICH S13 is a DRAFT, not a final guideline.** The ICH page lists
+"S13 -- Nonclinical Safety Studies for Oligonucleotide-based Therapeutics" with status
+**"In Process"**. Endorsed by the ICH Assembly June 2023; a draft guideline PDF is
+linked (filename suggests 2026-11-24). **Its text could not be read** -- the PDFs are
+binary and `pip install pypdf` was denied by the permission classifier.
+
+So **do not state ICH S13 requirements as settled** anywhere in a deliverable. Several
+places in this repo currently imply they are (e.g. "under ICH S13 each identified
+off-target invites experimental follow-up"). Those should be softened to "the draft ICH
+S13 guideline, currently in process" until someone reads the draft. To check it, open
+the PDF in a browser or run `pdftotext`, from
+`https://ich.org/guidelines-under-development/s13/`.
+
+**(c) AttSiOff licence still UNVERIFIED.** No repository was located in two search
+passes. Paper: Springer `10.1007/s44258-024-00019-1`; preprint
+`10.1101/2023.11.24.568517`.
 
 ### 5.1 ⚠ POLICY CHANGE (2026-12-03): research phase, research licences allowed
 
