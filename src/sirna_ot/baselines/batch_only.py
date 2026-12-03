@@ -210,6 +210,23 @@ class BatchOnlyControl:
         self._fitted_on = len(instances)
         return self
 
+    def refit(
+        self, instances: Sequence[Instance], labels: Sequence[int]
+    ) -> "BatchOnlyControl":
+        """Return a NEW control fitted on `instances`, leaving this one untouched.
+
+        The validation harness calls this once per fold. Mutating in place would mean
+        fold 2 inherited fold 1's rates, and the same object is reused across folds, so
+        the damage would be silent.
+
+        `strict` is off here deliberately: inside a single fold a feature may look like
+        a compound proxy purely because the fold is small. The leakage audit belongs on
+        the full dataset, where `fit` applies it.
+        """
+        return BatchOnlyControl(features=self.features, name=self.name).fit(
+            instances, labels, strict=False
+        )
+
     def score(self, instances: Sequence[Instance]) -> list[float]:
         if self._global_rate is None:
             raise ValueError("BatchOnlyControl.score called before fit")

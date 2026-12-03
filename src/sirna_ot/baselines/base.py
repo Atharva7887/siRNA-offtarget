@@ -33,6 +33,13 @@ class Instance:
     transcript_id: str
     guide: str
     passenger: str | None = None
+    #: The programme/campaign a compound belongs to. **Project-disjoint splits are the
+    #: headline** (§6.3), because compounds within a programme share target, chemistry
+    #: series and often sequence space -- a compound-level split still leaks across them.
+    #:
+    #: Deliberately not defaulted to `compound_id`: that would silently turn a requested
+    #: project split into a compound split and inflate the headline number.
+    project_id: str | None = None
     #: Seed-route site counts for THIS transcript, keyed by site class.
     site_counts: Mapping[str, int] = field(default_factory=dict)
     #: Near-match counts for this transcript, keyed by assessed strand.
