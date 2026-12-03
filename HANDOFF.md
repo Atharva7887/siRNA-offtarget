@@ -6,6 +6,26 @@ Continuity file for picking up this project in a new session. Updated **2026-12-
 > `docs/phase1_results.md`, `docs/phase2_baselines.md`, `docs/validation_harness.md`.
 > Do not re-derive decisions already recorded in `third_party/LICENCES.md`.
 
+## ⏳ IN FLIGHT at the moment this was written
+
+A **conda env build is running on the pod** and was not finished when the session ended:
+
+```bash
+ssh root@213.173.105.96 -p 28462 -i ~/.ssh/id_ed25519
+tail -5 /workspace/siRNA/logs/bootstrap.log
+ls /workspace/siRNA/env/bin/{python,R,bowtie2}       # exist => it finished
+```
+
+The command that was launched (re-run it if the env is missing or broken):
+
+```bash
+/workspace/miniforge3/bin/conda create -y -p /workspace/siRNA/env \
+  -c conda-forge -c bioconda python=3.11 'r-base=4.5' bowtie2 samtools pip
+```
+
+**Do not add ViennaRNA to that list** — see §5. Nothing downstream of this had started,
+so no partial work is at risk; the repo is clean and all 241 tests pass.
+
 ---
 
 ## 1. What this project is
