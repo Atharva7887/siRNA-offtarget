@@ -2,6 +2,8 @@
 
 Hybridisation-dependent siRNA off-target prediction.
 
+> **Picking this up in a new session? Read [HANDOFF.md](HANDOFF.md) first.**
+
 | Level | Question | Status |
 |---|---|---|
 | 1 | Could the guide bind an unintended transcript? | **Phase 1 — built.** Deterministic. No ML. |
