@@ -17,15 +17,38 @@ Continuity file for picking up this project in a new session. Updated **2026-12-
 
 ## ⏳ IN FLIGHT
 
-**Nothing.** Working tree committed, suite green (343 pass / 4 skip), `main` and the
-work branch pushed to the public GitHub remote.
+**Phase 4 Structure-family ablation**, re-running at 200k rows (a 400k run was reaped
+by the harness under system memory pressure -- not a code fault):
 
-> **The pod is STOPPED and should stay stopped.** Everything in Phases 3-3.6 ran on the
-> laptop, and Docker 29.6.2 is available locally for the pinned bowtie2 container.
-> `/workspace` is a persistent network volume, so `/workspace/siRNA/env` (python
-> 3.11.18, R 4.5.3, bowtie2 2.5.5, SeedMatchR 2.0.0) survives a stop. The only thing
-> wanting the pod is running SeedMatchR at scale as a third seed-annotation
-> cross-check - optional. **Endpoint rotates on restart; ask the user for it.**
+```bash
+python scripts/ablate_structure.py --accessibility data/work/accessibility.tsv   --max-rows 200000 --folds 4 --resamples 200 --splits project,compound   --out reports/ablation_structure_split.json
+```
+
+Expensive inputs already cached, do NOT recompute:
+- `data/work/accessibility.tsv` -- 18 min RNAplfold fold, 9,122 transcripts, 3.49M
+  values, coordinates verified (99.9% of site keys resolve).
+- `reports/ablation_structure.json` + `reports/ablation_run.log` -- the FIRST ablation,
+  before presence and accessibility were separated. Keep for comparison.
+
+### The finding so far, and the trap in it
+
+The first run looked like target accessibility contributed **+0.10 AUROC** and 12.1x
+candidate reduction vs sequence's 3.5x. **It did not.** The coefficients showed
+`struct_present` (+0.299) -- a *seed-site indicator* -- carrying the weight, while the
+two direct accessibility measures were ~0 (`struct_site_acc_max` +0.003) or pointed
+against the hypothesis (`struct_site_acc_mean` -0.077). That is the seed signal already
+measured at RR 2.85 in `docs/recall_ceiling.md`, credited to structure by a mislabelled
+feature family.
+
+`StructureFamily` now splits into `presence` and `accessibility` groups (disjoint and
+complete, asserted). The re-run's `without_accessibility` vs `all` is the number that
+actually answers the hypothesis.
+
+**Two results that stand regardless of the re-run:**
+- Sequence features are near-worthless on this data: 112 columns reach AUROC 0.523
+  against a 0.504 batch-only control.
+- The evaluation is UNDERPOWERED and the harness says so: 9 projects give 20% power
+  where 41 are needed.
 
 ---
 
