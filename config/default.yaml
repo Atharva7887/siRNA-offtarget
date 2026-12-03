@@ -51,6 +51,17 @@ refdata:
       release: "116"
       assembly: Macaca_fascicularis_6.0
       ensembl_species: macaca_fascicularis
+    # Dataset-scoped reference (Phase 3.5), NOT the production one -- human/GENCODE 50
+    # stays that. DeepRNAi's readout transcripts are RefSeq accessions, and mapping them
+    # onto GENCODE was measured and rejected: only 8,474 of 9,189 map at all, and just
+    # 7,487 (81.5%) would be scored against a byte-identical 3' UTR. The 703 XM_
+    # (Gnomon-predicted) accessions have no GENCODE counterpart in principle.
+    human_refseq:
+      source: refseq
+      release: "110"                        # NCBI annotation release; never "latest"
+      assembly: GRCh38.p14
+      refseq_accession: GCF_000001405.40    # the release number alone is not a pin
+      taxon_id: "9606"
 
 enumeration:
   seed:
@@ -140,6 +151,73 @@ baselines:
     # Refuse to fit when a feature determines compound identity for more than this
     # share of rows -- one compound per plate makes "batch" a compound id in disguise.
     leakage_tolerance: 0.5
+
+# Phase 3 -- Level-2 label construction (§5). Every decision here changes the problem,
+# so none of it is a default buried in code. Switching `strategy` is the whole switch:
+# the acceptance criterion is that nothing else moves.
+labels:
+  # de_count | seed_enrichment | binary | transcript_level
+  # seed_enrichment is the preferred one (§5.2): lower-dimensional, more robust to
+  # batch, and mechanism-specific -- a batch effect has no reason to prefer
+  # seed-bearing transcripts.
+  strategy: seed_enrichment
+
+  thresholds:
+    # Magnitude, not a signed value: direction is set below.
+    log2fc: 0.5
+    padj: 0.05
+    direction: down
+
+  expression_filter:
+    # A transcript not expressed in the assayed system cannot be observed to fall, so
+    # it leaves the denominator as well as the numerator. In the dataset's own unit
+    # (TPM for DeepRNAi). 0.0 is a deliberate statement that no filtering is wanted.
+    min_baseline: 0.0
+    shared_across_conditions: false
+
+  # Report counts as an excess over the expression-matched background rather than raw,
+  # so a compound is not rewarded for having been assayed deeply.
+  detection_power_correction: true
+  n_expression_strata: 10
+
+  # Combining true replicates WITHIN one condition. A different operation from anything
+  # to do with conditions -- see condition_policy.
+  combine_replicates: true
+  replicate_statistic: median
+
+  # stratify = every condition is its own labelled unit.
+  # restrict  = narrow to a comparable band and report what was dropped.
+  # There is deliberately no "average": averaging a compound across doses or cell
+  # systems is anti-pattern §10, and the way to forbid it is not to implement it.
+  condition_policy: stratify
+  restrict_cell_systems: null
+  restrict_dose_band: null
+
+  # Set true only when the analysis genuinely conditions on dose. Validated against the
+  # data: asserting it on a dataset that records no dose is refused, not warned about.
+  condition_on_dose: false
+
+  # §5.1 excludes the intended target "and its immediate pathway". The pathway half
+  # needs a gene set; empty means it has not been applied, and the report says so
+  # rather than implying it has.
+  exclude_on_target: true
+  exclude_pathway_genes: []
+
+  # Binary presentation label (§5.3): which quantity to threshold, and where.
+  binary_source: de_count
+  binary_threshold: 50.0
+
+# --------------------------------------------------------------------------- #
+# Licence clearance (section 5.1). Enforced by sirna_ot.compliance, not by review.
+# --------------------------------------------------------------------------- #
+compliance:
+  # research    -> research-only components may be used, if declared below
+  # deliverable -> they may not. mode_client.yaml pins this to deliverable.
+  phase: research
+  # Research-only components this run may use. Empty by default: a dependency has to
+  # be asked for explicitly, so every result that relies on one can be found again.
+  # Known names: alphagenome2, cmsirnadb, nupack, viennarna
+  research_only_enabled: []
 
 output:
   # Column order is fixed and explicit so output is byte-identical across pandas versions.

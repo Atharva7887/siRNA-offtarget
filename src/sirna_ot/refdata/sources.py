@@ -26,6 +26,7 @@ from sirna_ot.config import SpeciesRef
 
 GENCODE_BASE = "https://ftp.ebi.ac.uk/pub/databases/gencode"
 ENSEMBL_BASE = "https://ftp.ensembl.org/pub"
+REFSEQ_BASE = "https://ftp.ncbi.nlm.nih.gov/genomes/all/annotation_releases"
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,12 +82,48 @@ def _ensembl_files(ref: SpeciesRef) -> list[RefFile]:
     ]
 
 
+def _refseq_files(ref: SpeciesRef) -> list[RefFile]:
+    """NCBI RefSeq, pinned by (taxon, annotation release, assembly accession).
+
+    Used as a **dataset-scoped** reference, not the production one: DeepRNAi's readouts
+    are RefSeq accessions, and mapping them onto GENCODE was measured and rejected --
+    only 81.5% of readouts would be scored against a byte-identical 3' UTR, and the 703
+    `XM_` (Gnomon-predicted) accessions have no GENCODE counterpart at all.
+
+    The `rna_gbff` file is the one that carries UTR spans. Unlike GENCODE, the RefSeq
+    transcript FASTA header holds only a description, so the CDS boundaries have to come
+    from somewhere else. The GenBank flat file states `CDS 71..4495` in **transcript**
+    coordinates, making the 3' UTR a substring operation exactly as it is for GENCODE.
+    The genomic GFF is eight times smaller but gives *genomic* coordinates, and its
+    exon-sum length disagrees with the FASTA for 118 of DeepRNAi's readouts (RefSeq
+    records carrying indels or poly-A relative to GRCh38), so the arithmetic would be
+    quietly wrong for those. The larger file buys correctness on a one-off cached
+    extraction.
+    """
+    stem = f"{ref.refseq_accession}_{ref.assembly}"
+    base = f"{REFSEQ_BASE}/{ref.taxon_id}/{ref.release}/{ref.refseq_accession}_{ref.assembly}"
+    return [
+        RefFile(
+            role="transcripts",
+            filename=f"{stem}_rna.fna.gz",
+            url=f"{base}/{stem}_rna.fna.gz",
+        ),
+        RefFile(
+            role="rna_gbff",
+            filename=f"{stem}_rna.gbff.gz",
+            url=f"{base}/{stem}_rna.gbff.gz",
+        ),
+    ]
+
+
 def resolve_files(ref: SpeciesRef) -> list[RefFile]:
     """Return the reference files for one configured species, in a stable order."""
     if ref.source == "gencode":
         files = _gencode_files(ref)
     elif ref.source == "ensembl":
         files = _ensembl_files(ref)
+    elif ref.source == "refseq":
+        files = _refseq_files(ref)
     else:  # pragma: no cover - pydantic restricts the literal
         raise ValueError(f"unsupported reference source {ref.source!r}")
     return sorted(files, key=lambda f: f.role)
