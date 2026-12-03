@@ -328,6 +328,7 @@ def fetch_species(
                     f"({actual_size / 1048576:.1f} MiB), hashed into the manifest",
                     flush=True,
                 )
+                manifest.write(path)
                 continue
             if advertised is not None:
                 print(
@@ -360,6 +361,11 @@ def fetch_species(
                 retrieved_utc=utc_now_iso(),
             )
         )
+        # Persist after every file, not just at the end. A multi-file fetch can take
+        # an hour; if it dies on the second file, the first one's provenance must
+        # already be on disk or the next run cannot tell a complete download from a
+        # stray file.
+        manifest.write(path)
 
     manifest.write(path)
     return manifest
