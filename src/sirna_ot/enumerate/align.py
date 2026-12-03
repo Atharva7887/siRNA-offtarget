@@ -32,9 +32,11 @@ never be reported at all.
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Sequence
@@ -334,6 +336,38 @@ def write_query_fasta(path: Path, queries: Iterable[tuple[str, str]]) -> None:
     write_text_atomic(Path(path), text)
 
 
+class IndexLockedError(AlignerError):
+    """Raised when another process is already building this index."""
+
+
+def _acquire_index_lock(workdir: Path, index_prefix: str) -> Path:
+    """Take an exclusive lock on one index prefix.
+
+    Without this, two processes can run ``bowtie2-build`` against the same prefix in
+    the same directory and interleave their writes. Observed in practice: an orphaned
+    watcher and a fresh one both started a build, producing two containers writing the
+    same ``.bt2.tmp`` files. The result is a silently corrupt index, which is far worse
+    than a clear refusal.
+    """
+    lock_path = workdir / f"{index_prefix}.build.lock"
+    try:
+        fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError:
+        age = None
+        try:
+            age = time.time() - lock_path.stat().st_mtime
+        except OSError:
+            pass
+        raise IndexLockedError(
+            f"another process is building the index {index_prefix!r} in {workdir} "
+            f"(lock held{f' for {age:.0f}s' if age is not None else ''}). "
+            f"If no build is running, delete {lock_path} and retry."
+        ) from None
+    with os.fdopen(fd, "w") as handle:
+        handle.write(f"pid={os.getpid()} started={time.time():.0f}\n")
+    return lock_path
+
+
 def build_index(
     runner: Bowtie2Runner,
     fasta: Path,
@@ -341,26 +375,44 @@ def build_index(
     *,
     force: bool = False,
 ) -> Path:
-    """Build a bowtie2 index inside the runner's working directory."""
+    """Build a bowtie2 index inside the runner's working directory.
+
+    Guarded by an exclusive lock: concurrent builds of the same prefix corrupt it.
+    """
     workdir = Path(runner.workdir)
+    workdir.mkdir(parents=True, exist_ok=True)
     marker = workdir / f"{index_prefix}.1.bt2"
-    if marker.exists() and not force:
+    marker_large = workdir / f"{index_prefix}.1.bt2l"
+    if (marker.exists() or marker_large.exists()) and not force:
         return workdir / index_prefix
-    fasta = Path(fasta)
-    local_fasta = workdir / fasta.name
-    if fasta.resolve() != local_fasta.resolve():
-        shutil.copyfile(fasta, local_fasta)
-    runner.run(
-        "bowtie2-build",
-        [
-            "--threads",
-            str(runner.config.build_threads),
-            "-q",
-            local_fasta.name,
-            index_prefix,
-        ],
-    )
-    return workdir / index_prefix
+
+    lock_path = _acquire_index_lock(workdir, index_prefix)
+    try:
+        # Re-check under the lock: another process may have finished while we waited.
+        if (marker.exists() or marker_large.exists()) and not force:
+            return workdir / index_prefix
+        # Clear any partial output from an interrupted build; bowtie2-build will not
+        # resume from .tmp files and stale ones only waste disk.
+        for stale in workdir.glob(f"{index_prefix}.*.bt2*.tmp"):
+            stale.unlink(missing_ok=True)
+
+        fasta = Path(fasta)
+        local_fasta = workdir / fasta.name
+        if fasta.resolve() != local_fasta.resolve():
+            shutil.copyfile(fasta, local_fasta)
+        runner.run(
+            "bowtie2-build",
+            [
+                "--threads",
+                str(runner.config.build_threads),
+                "-q",
+                local_fasta.name,
+                index_prefix,
+            ],
+        )
+        return workdir / index_prefix
+    finally:
+        lock_path.unlink(missing_ok=True)
 
 
 def run_bowtie2(
