@@ -19,8 +19,19 @@ For a local folding window `W` and maximum base-pair span `L`, it reports for ev
 position *i* and length *l* the probability that the `l` nucleotides **ending at** *i*
 are all unpaired. That is written to a `_lunp` file: row *i* (1-based), column *l*.
 
-So the accessibility of a seed site spanning `[start, end]` is the entry at row
-`end + 1` (1-based), column `len(site)` — the probability the whole site is open.
+`SeedSite` coordinates are **1-based inclusive** (see its docstring), and `_lunp` rows
+are 1-based positions, so the accessibility of a seed site spanning `[start, end]` is the
+entry at row **`end`** (not `end + 1`), column `len(site)` — the probability the whole
+site is open.
+
+> This sentence previously said `end + 1`, on the false premise that `SeedSite.end` was
+> 0-based. The code was fixed in `6e0469f`; this docstring was not, and contradicted it
+> until now. The bug was silent because the **same** `+1` was applied on both the
+> precompute and the lookup side, so every key resolved and nothing errored — every
+> value simply described a window one base 3' of the real site, which at context length
+> `l=1` is a different nucleotide entirely. It also dropped any site ending at the final
+> base of a UTR, because `end + 1` ran off the sequence. That is why the regression tests
+> assert against the planted *site* rather than against the other half of the code.
 """
 
 from __future__ import annotations

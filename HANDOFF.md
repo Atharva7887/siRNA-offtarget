@@ -17,15 +17,55 @@ Continuity file for picking up this project in a new session. Updated **2026-12-
 
 ## ⏳ IN FLIGHT  (updated 2026-12-03, session handover)
 
-### 1. Structure-family ablation -- RUNNING
+### 1. Structure-family ablation -- ✅ FINISHED (2007 s). Read the result below.
 
 ```bash
 python scripts/ablate_structure.py --accessibility data/work/accessibility.tsv   --max-rows 200000 --folds 4 --resamples 200 --splits project,compound   --out reports/ablation_structure_split.json    # -> reports/ablation_run3.log
 ```
 
-~25 min. Check `reports/ablation_run3.log` (stdout is block-buffered, so it stays
-empty until the end). **Do not recompute `data/work/accessibility.tsv`** -- 18 min of
-RNAplfold, 9,122 transcripts, 3.49M values, coordinates verified.
+Finished in 2007.3 s; `reports/ablation_run3.log` and
+`reports/ablation_structure_split.json` are complete. **Do not recompute
+`data/work/accessibility.tsv`** -- 18 min of RNAplfold, 9,122 transcripts, 3.49M values,
+coordinates verified.
+
+**THE RESULT: accessibility adds nothing.**
+
+| scorer | AUROC, project-disjoint, 4 folds |
+|---|---|
+| `all` (sequence + site_presence + accessibility) | **0.7345** |
+| `without_accessibility` | 0.7331 |
+| `without_site_presence` | 0.7240 |
+| `without_sequence` | 0.7135 |
+| `only_site_presence` | 0.7108 |
+| `only_accessibility` | 0.7116 (**see caveat**) |
+| `only_sequence` | 0.5839 |
+| `batch_only` | **0.5033** |
+
+- **Accessibility contributes +0.0014 AUROC** on a 0.7345 baseline -- 0.2% relative.
+  Negligible in size. Do NOT state it as "tested against the CI and found null": the
+  0.1372 figure is the mean per-fold CI width of the *level*, not an interval on the
+  *delta*, so that comparison is a heuristic. The same heuristic would have cleared the
+  72x larger +0.1024 delta from the confounded run. The design is underpowered either
+  way (9 projects, 20% power).
+- **The fitted model clears its floor decisively** (0.7345 vs 0.5033), and that
+  comparison IS fair -- identical rows, folds and splits, refit on `split.train` only.
+  But do NOT set it against the earlier POTS 0.631 vs control 0.661 as though fitting
+  were proven to be the difference: that was a single holdout over all 1,829,111 rows
+  and 240 compounds scoring a fixed rule, versus 4-fold CV over a 209,850-row,
+  27-compound subsample. Too much changed between them.
+- ⚠ **`only_accessibility` (0.7116) is not a clean measure of openness.**
+  `StructureFamily._absent()` zero-fills every accessibility column when a transcript has
+  no seed site, so all-zeros encodes "no site" and the solo family still carries presence
+  through its fill. That is why it lands within 0.001 of `only_site_presence` (0.7108).
+  The headline `all` vs `without_accessibility` test is unaffected -- both arms contain
+  presence. **Fix before relying on any solo-family number: give the accessibility family
+  its own missingness indicator, or restrict solo runs to site-bearing rows.**
+- ⚠ **Candidate reduction 62.9x @10% recall is NOT comparable to the 28.2x in
+  `docs/recall_ceiling.md`.** Different row sets (209,850 vs 1,829,111), different
+  prevalence, and the 28.2x is in-sample with no split at all. The fair in-run
+  comparison is `only_site_presence` 21.8x -> `all` 62.9x.
+- `struct_site_acc_mean` carries a **negative** weight (-0.064) where the hypothesis
+  predicts positive.
 
 **The number to read:** `all` vs `without_accessibility`, and `only_accessibility`
 (5 columns, no seed information). Two earlier runs were confounded or ran stale code;
@@ -102,7 +142,7 @@ Build spec: `C:\Users\INDISKAAI_LAPTOP_3\Downloads\BUILD_PROMPT_sirna_offtarget.
 
 ```bash
 cd C:/IndiskaAI/siRNA/sirna-offtarget
-.venv/Scripts/python -m pytest -q -m "not docker"    # 343 pass, 4 skip
+.venv/Scripts/python -m pytest -q -m "not docker"    # 408 pass, 4 skip
 .venv/Scripts/python -m pytest -q                    # adds docker-dependent tests
 ```
 
@@ -314,7 +354,7 @@ The licences in play split into three kinds, and they behave differently:
 | **Distribution-triggered** (GPL) | siSPOTR + its POTS/SPS tables, bowtie2, RNAstructure | **Nothing changes.** These never restricted internal *use*; the obligation appears only on conveying. Already fine, still needs handling at ship time. |
 | **Paid proprietary** | OligoFormer | **Still excluded.** There is no free research grant to invoke — commercial use is permitted only "subject to payment", with a competing-products bar. |
 
-**The guardrail is now BUILT** (`src/sirna_ot/compliance.py`, 23 tests). Two gates,
+**The guardrail is now BUILT** (`src/sirna_ot/compliance.py`, 29 tests). Two gates,
 because one is trivially bypassed:
 
 1. **Declaration** — `compliance.research_only_enabled` lists what a run may use.
