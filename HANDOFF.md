@@ -301,6 +301,52 @@ it contributes no labels.** Do not spend time mining it.
 
 ## 5. Decisions already made — do not relitigate
 
+### 5.4 CellGemma assessed 2026-12-03 — cleared on licence, not used, but it pointed at a real gap
+
+Full entry in `third_party/LICENCES.md`. Short version:
+
+**Apache 2.0, ungated, commercially usable** — verified at `huggingface.co/google/cellgemma-e4b`
+(`gated: false`, unauthenticated HEAD on the safetensors returns 200). This is NOT the
+AlphaGenome situation: that exclusion rested on two legs (non-commercial licence AND wrong
+layer) and here the licence leg fails completely.
+
+**Not used, on fit.** The perturbation enters as an **identity** — drug name + SMILES, a
+gene-knockdown knowledge-graph sentence, or a cytokine — never a nucleotide sequence. So:
+
+- It cannot score a guide for off-targets (nothing to put the sequence into).
+- It cannot rank two siRNAs against the same target, because its prediction is constant
+  within a (target gene × cell context) cell. That rules it out for on-target efficacy too.
+- All genetic training is **CRISPRa/CRISPRi — no RNAi, shRNA or ASO dataset anywhere.**
+- It explicitly does **not** predict cell viability, and cytotoxicity is part of our
+  unattributable residual.
+
+**⬅ THE FINDING WORTH ACTING ON — the inversion.** The quantity we want (population-average
+downstream response to the intended target falling, so we can account for part of the
+unexplained ~66%) is CellGemma's **required input**, not its output: it predicts the
+*cell-specific residual from* that prior. That prior is available directly from public
+genome-scale **CRISPRi Perturb-seq (Nadig & Replogle, which covers HepG2** — one of
+DeepRNAi's two cell lines) with no 4.5B-parameter model involved.
+
+And we already have the slot for it: **`labels.exclude_pathway_genes` in
+`config/default.yaml:204` is still `[]`**, which `LabelConfig.describe()` reports on every
+run as "the §5.1 exclusion is target-only". Nine gene sets (EIF1AX, INHBE, NCL, SULT1A4,
+TRUB1, APOC1, EDEM2, SLC29A1, ZHX2), optionally × 2 cell lines, closes it.
+
+**How to use it — do NOT subtract from the label.** Subtracting a model's prediction from
+ground truth makes the label model-dependent and reintroduces exactly the circularity
+`labels/attributable.py` was built to avoid. Instead add it as a **third evidence arm**
+beside "canonical seed site" and "near-match" in `attributable_fraction()`: evidence =
+"this transcript is in the known downstream set of this compound's intended target".
+That touches rates only, never a per-transcript assignment, so every harness claim stays
+as honest as it is today.
+
+**The baseline that decides it.** The likeliest positive result is the uninteresting one:
+any large perturbation signature is topped by ribosomal/proteostasis/stress genes, and our
+unexplained down-calls are enriched in exactly those. **A housekeeping/stress gene list
+must be scored the same way as a control.** If the CRISPRi signature does not beat it, we
+have explained nothing. Note also this rests on **9 biological units** — n=9 is why this is
+a diagnostic, not a result.
+
 ### 5.3 ⚠ RESEARCH FINDINGS 2026-12-03 -- two corrections
 
 **(a) EternaFold is NOT a drop-in replacement for RNAplfold.** Its licence is clean --
