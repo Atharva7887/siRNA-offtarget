@@ -49,7 +49,10 @@ from sirna_ot.features.structure import StructureFamily  # noqa: E402
 from sirna_ot.labels import SuppliedSeedAnnotator, build_strategy  # noqa: E402
 from sirna_ot.labels.benchmark import build_instances  # noqa: E402
 from sirna_ot.labels.deeprnai import load as load_deeprnai  # noqa: E402
-from sirna_ot.models.feature_scorer import FeatureScorer  # noqa: E402
+from sirna_ot.models.feature_scorer import (  # noqa: E402
+    PrecomputedFeatures,
+    PrecomputedScorer,
+)
 from sirna_ot.refdata.fetch import species_cache_dir  # noqa: E402
 from sirna_ot.validation.harness import run_validation  # noqa: E402
 
@@ -88,8 +91,14 @@ def main() -> int:
     parser.add_argument("--folds", type=int, default=4)
     parser.add_argument("--resamples", type=int, default=300)
     parser.add_argument("--splits", default="project,compound")
-    parser.add_argument("--max-rows", type=int, default=0,
-                        help="subsample rows (0 = all). Compound-complete, see below.")
+    # The reachable range, not 90%. docs/recall_ceiling.md puts the
+    # hybridisation ceiling near 34%, so retention at 90% recall is ~1x.
+    parser.add_argument("--recall-targets", default="0.10,0.20,0.33,0.50")
+    # 112 sequence columns x 1.8M rows is ~216M Python floats, several GB as tuples.
+    # The ablation needs enough rows and every project represented, not every row.
+    parser.add_argument("--max-rows", type=int, default=250_000,
+                        help="subsample to about N rows, whole compounds, stratified "
+                             "across projects. 0 = use all rows (memory-hungry).")
     parser.add_argument("--out", default="reports/ablation_structure.json")
     args = parser.parse_args()
 
@@ -122,7 +131,12 @@ def main() -> int:
     }
 
     print(f"building labels (strategy={args.strategy}) ...")
-    label_config = config.labels.model_copy(update={"strategy": args.strategy})
+    # config.labels is the pydantic block; the labels package wants its dataclass form.
+    # to_label_config() is the bridge, and the strategy override is dataclasses.replace
+    # -- the same path cmd_score takes, so the two cannot drift.
+    from dataclasses import replace as _replace
+
+    label_config = _replace(config.labels.to_label_config(), strategy=args.strategy)
     annotator = SuppliedSeedAnnotator(table=supplied)
     label_set = build_strategy(label_config, annotator=annotator).label(dataset)
     instances, labels = build_instances(
@@ -132,17 +146,36 @@ def main() -> int:
           f"({sum(labels) / len(labels):.2%})")
 
     if args.max_rows and len(instances) > args.max_rows:
-        # Subsample by COMPOUND, never by row: dropping random rows from within a
+        # Subsample by COMPOUND, never by row. Dropping random rows from within a
         # compound would break the nesting the splits rely on (principle 1) and change
-        # each compound's apparent burden.
+        # each compound's apparent off-target burden.
+        #
+        # Stratified across projects, round-robin: taking compounds in sorted order
+        # would load the sample onto whichever projects sort first, and a
+        # project-disjoint split needs every project represented or there is nothing
+        # to hold out.
         by_compound: dict[str, list[int]] = {}
+        project_of: dict[str, str | None] = {}
         for index, instance in enumerate(instances):
             by_compound.setdefault(instance.compound_id, []).append(index)
-        kept: list[int] = []
+            project_of[instance.compound_id] = instance.project_id
+        by_project: dict[str, list[str]] = {}
         for compound in sorted(by_compound):
-            if len(kept) >= args.max_rows:
-                break
-            kept.extend(by_compound[compound])
+            by_project.setdefault(project_of[compound] or "<none>", []).append(compound)
+
+        kept: list[int] = []
+        exhausted = False
+        position = 0
+        while not exhausted and len(kept) < args.max_rows:
+            exhausted = True
+            for project in sorted(by_project):
+                compounds = by_project[project]
+                if position < len(compounds):
+                    exhausted = False
+                    kept.extend(by_compound[compounds[position]])
+                    if len(kept) >= args.max_rows:
+                        break
+            position += 1
         kept.sort()
         instances = [instances[i] for i in kept]
         labels = [labels[i] for i in kept]
@@ -168,13 +201,22 @@ def main() -> int:
     for only, alone in full.solos():
         variants[f"only_{only}"] = alone
 
+    print("precomputing the feature matrix ...")
+    t_pre = time.time()
+    precomputed = PrecomputedFeatures.build(full, instances)
+    print(f"  {precomputed.matrix.shape[0]:,} x "
+          f"{precomputed.matrix.shape[1]} [{time.time() - t_pre:.1f}s]")
+
     scorers = [
-        FeatureScorer(feature_set=fs, name=f"lin_{tag}")
+        PrecomputedScorer(
+            precomputed=precomputed, columns=fs.columns, name=f"lin_{tag}"
+        )
         for tag, fs in variants.items()
     ]
     scorers.append(control)
 
     split_types = tuple(s for s in args.splits.split(",") if s)
+    recall_targets = tuple(float(x) for x in args.recall_targets.split(",") if x)
     print(f"\nrunning {len(scorers)} scorers x {args.folds} folds x {split_types} ...")
     report = run_validation(
         scorers,
@@ -183,7 +225,7 @@ def main() -> int:
         split_types=split_types,
         n_folds=args.folds,
         n_resamples=args.resamples,
-        recall_targets=config.baselines.recall_targets,
+        recall_targets=recall_targets,
     )
 
     headline_split = split_types[0]
@@ -206,13 +248,19 @@ def main() -> int:
         print(f"\n  structure contributes: {delta:+.4f} AUROC "
               f"(all - without_structure)")
 
-    print(f"\n=== retention at 20% recall, {headline_split}-disjoint ===")
-    for tag in list(variants) + ["batch_only"]:
-        name = control.name if tag == "batch_only" else f"lin_{tag}"
-        stats = summarise(report, name, "retention_at_recall_0.20", headline_split)
-        if stats:
-            print(f"  {tag:24} keep {stats['mean']:.2%} "
-                  f"-> {1 / stats['mean']:.1f}x reduction")
+    for target in recall_targets:
+        print(
+            f"\n=== retention at {target:.0%} recall, "
+            f"{headline_split}-disjoint ==="
+        )
+        for tag in list(variants) + ["batch_only"]:
+            name = control.name if tag == "batch_only" else f"lin_{tag}"
+            stats = summarise(
+                report, name, f"retention_at_recall_{target:.2f}", headline_split
+            )
+            if stats and stats["mean"] > 0:
+                print(f"  {tag:24} keep {stats['mean']:.2%} "
+                      f"-> {1 / stats['mean']:.1f}x reduction")
 
     print("\n=== power ===")
     print("  " + report.power["message"])

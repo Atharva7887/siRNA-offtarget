@@ -322,3 +322,98 @@ def test_rnaplfold_runs_for_real():
     assert profile.transcript_id == "T1"
     value = profile.unpaired(20, 1)
     assert value is not None and 0.0 <= value <= 1.0
+
+
+# --------------------------------------------------------------------------- #
+# Precomputed features — correctness of the ablation's cost optimisation
+# --------------------------------------------------------------------------- #
+
+
+def _instances(n=12):
+    return [
+        Instance(
+            compound_id=f"c{i % 3}",
+            transcript_id=f"t{i}",
+            guide=GUIDE,
+            project_id=f"P{i % 2}",
+            context={"batch": "b1"},
+        )
+        for i in range(n)
+    ]
+
+
+def test_precomputed_matches_building_per_call():
+    """The optimisation must not change any number it produces."""
+    from sirna_ot.features.sequence import SequenceFeatures
+    from sirna_ot.models.feature_scorer import PrecomputedFeatures
+
+    instances = _instances()
+    feature_set = FeatureSet(families=(SequenceFeatures(),))
+    direct = feature_set.build(instances)
+    precomputed = PrecomputedFeatures.build(feature_set, instances)
+    indices = precomputed.column_indices(feature_set.columns)
+    rows = precomputed.rows_for(instances, indices)
+    for row_index, expected in enumerate(direct.rows):
+        for column_index, value in enumerate(expected):
+            assert rows[row_index][column_index] == pytest.approx(value)
+
+
+def test_precomputed_respects_a_subset_and_its_order():
+    from sirna_ot.features.sequence import SequenceFeatures
+    from sirna_ot.models.feature_scorer import PrecomputedFeatures
+
+    instances = _instances()
+    feature_set = FeatureSet(families=(SequenceFeatures(),))
+    precomputed = PrecomputedFeatures.build(feature_set, instances)
+    wanted = (feature_set.columns[5], feature_set.columns[1])
+    rows = precomputed.rows_for(instances, precomputed.column_indices(wanted))
+    assert rows.shape == (len(instances), 2)
+    full = precomputed.rows_for(
+        instances, precomputed.column_indices(feature_set.columns)
+    )
+    assert rows[0][0] == pytest.approx(full[0][5])
+    assert rows[0][1] == pytest.approx(full[0][1])
+
+
+def test_precomputed_scores_a_fold_subset_by_identity_not_position():
+    """The harness hands each fold a subset; row lookup must follow the instance."""
+    from sirna_ot.features.sequence import SequenceFeatures
+    from sirna_ot.models.feature_scorer import PrecomputedFeatures
+
+    instances = _instances()
+    feature_set = FeatureSet(families=(SequenceFeatures(),))
+    precomputed = PrecomputedFeatures.build(feature_set, instances)
+    indices = precomputed.column_indices(feature_set.columns)
+    subset = [instances[7], instances[2]]
+    rows = precomputed.rows_for(subset, indices)
+    full = precomputed.rows_for(instances, indices)
+    assert rows[0][3] == pytest.approx(full[7][3])
+    assert rows[1][3] == pytest.approx(full[2][3])
+
+
+def test_an_unknown_instance_is_refused():
+    from sirna_ot.features.sequence import SequenceFeatures
+    from sirna_ot.models.feature_scorer import PrecomputeError, PrecomputedFeatures
+
+    feature_set = FeatureSet(families=(SequenceFeatures(),))
+    precomputed = PrecomputedFeatures.build(feature_set, _instances())
+    stranger = Instance(compound_id="zz", transcript_id="zz", guide=GUIDE)
+    with pytest.raises(PrecomputeError, match="not in the precomputed set"):
+        precomputed.rows_for([stranger], precomputed.column_indices(feature_set.columns))
+
+
+def test_precomputed_scorer_refits_without_mutating():
+    from sirna_ot.features.sequence import SequenceFeatures
+    from sirna_ot.models.feature_scorer import PrecomputedFeatures, PrecomputedScorer
+
+    instances = _instances(20)
+    labels = [i % 2 for i in range(20)]
+    feature_set = FeatureSet(families=(SequenceFeatures(),))
+    precomputed = PrecomputedFeatures.build(feature_set, instances)
+    scorer = PrecomputedScorer(
+        precomputed=precomputed, columns=feature_set.columns, name="lin_test"
+    )
+    fitted = scorer.refit(instances, labels)
+    assert fitted is not scorer
+    assert scorer.model is None          # original untouched across folds
+    assert len(fitted.score(instances[:5])) == 5
