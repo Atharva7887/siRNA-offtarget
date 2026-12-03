@@ -171,12 +171,15 @@ def test_parts_survive_a_failure_so_the_next_run_can_resume(tmp_path, server):
     server.state["fail_remaining"] = 10_000  # never succeeds
     destination = tmp_path / "out.bin"
     with pytest.raises(ReferenceFetchError):
+        # attempts=2 keeps the test fast. The retry logic is exercised by
+        # test_transient_failures_are_retried; what matters here is the cleanup path.
         _download_parallel(
             url_of(server),
             destination,
             len(PAYLOAD),
             connections=2,
             chunk_size=100_000,
+            attempts=2,
         )
     assert (tmp_path / f".parts-{destination.name}").exists()
     assert not destination.exists()

@@ -138,6 +138,7 @@ def _download_parallel(
     connections: int,
     progress: ProgressFn | None = None,
     chunk_size: int = CHUNK_SIZE,
+    attempts: int = MAX_ATTEMPTS,
 ) -> tuple[str, int]:
     """Download ``url`` as many small byte ranges pulled from a work queue.
 
@@ -188,7 +189,9 @@ def _download_parallel(
         )
         with ThreadPoolExecutor(max_workers=connections) as pool:
             futures = [
-                pool.submit(_fetch_range, url, start, end, parts[index])
+                pool.submit(
+                    _fetch_range, url, start, end, parts[index], attempts=attempts
+                )
                 for index, start, end in jobs
             ]
             for future in as_completed(futures):
