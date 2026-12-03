@@ -186,9 +186,22 @@ def main() -> int:
     lookup = AccessibilityLookup.load(args.accessibility)
     print(f"  {lookup.describe()}")
 
+    # THREE families, not two. The first run put site presence and accessibility in one
+    # "structure" family, and `struct_present` -- a seed-site indicator -- carried the
+    # largest weight by far. That made the ablation credit openness with the seed's
+    # work, when the seed signal was already measured independently at RR 2.85.
+    # Splitting them is what makes `without_accessibility` vs `all` answer the actual
+    # hypothesis: does openness add anything CONDITIONAL on a site being there?
     sequence_family = SequenceFeatures()
-    structure_family = StructureFamily(lookup=lookup, utrs=utrs)
-    full = FeatureSet(families=(sequence_family, structure_family))
+    presence_family = StructureFamily(
+        lookup=lookup, utrs=utrs, group="presence", name="site_presence"
+    )
+    accessibility_family = StructureFamily(
+        lookup=lookup, utrs=utrs, group="accessibility", name="accessibility"
+    )
+    full = FeatureSet(
+        families=(sequence_family, presence_family, accessibility_family)
+    )
     print(f"feature set: {full.names} -> {len(full.columns)} columns")
 
     control = BatchOnlyControl(
