@@ -191,3 +191,92 @@ def results_disclaimer(declared: Iterable[str]) -> str | None:
         f"{', '.join(declared)}. They were produced under a research licence and must "
         "be re-derived with a cleared alternative before use in a client deliverable."
     )
+
+
+# --------------------------------------------------------------------------- #
+# Clearance report
+# --------------------------------------------------------------------------- #
+
+
+@dataclass(frozen=True)
+class Clearance:
+    """Whether a configuration could lawfully produce a client deliverable.
+
+    The point is to make "the commercial line is clean" a *provable statement about a
+    configuration* rather than a convention about which branch someone was on. A branch
+    cannot be checked by a test; this can.
+    """
+
+    mode: str
+    phase: str
+    research_only_enabled: tuple[str, ...]
+    deliverable_safe: bool
+    blockers: tuple[str, ...]
+    disclaimer: str | None
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "mode": self.mode,
+            "phase": self.phase,
+            "research_only_enabled": list(self.research_only_enabled),
+            "deliverable_safe": self.deliverable_safe,
+            "blockers": list(self.blockers),
+            "disclaimer": self.disclaimer,
+        }
+
+    def render(self) -> str:
+        lines = [
+            f"mode                  {self.mode}",
+            f"phase                 {self.phase}",
+            "research-only enabled "
+            + (", ".join(self.research_only_enabled) or "(none)"),
+            "",
+        ]
+        if self.deliverable_safe:
+            lines.append(
+                "DELIVERABLE-SAFE: nothing research-only is enabled, so artefacts from "
+                "this configuration carry no licence obligation beyond the "
+                "distribution items in third_party/LICENCES.md."
+            )
+        else:
+            lines.append("NOT DELIVERABLE-SAFE. Blockers:")
+            lines.extend(f"  - {blocker}" for blocker in self.blockers)
+            lines.append("")
+            lines.append(
+                "Artefacts produced under this configuration -- including any model "
+                "weights fitted on features it computed -- must be re-derived with the "
+                "cleared alternatives before they reach a client."
+            )
+        return "\n".join(lines)
+
+
+def clearance(config) -> Clearance:
+    """Assess one loaded configuration.
+
+    Deliberately assesses the *configuration*, not the repository state, because that
+    is the thing that determines what an artefact actually depended on.
+    """
+    compliance = getattr(config, "compliance", None)
+    if compliance is None:
+        return Clearance(
+            mode=getattr(config, "mode", "?"),
+            phase="(absent)",
+            research_only_enabled=(),
+            deliverable_safe=False,
+            blockers=("configuration has no compliance block",),
+            disclaimer=None,
+        )
+    enabled = tuple(compliance.research_only_enabled)
+    blockers = tuple(
+        f"{name}: {RESEARCH_ONLY[name].why_restricted} "
+        f"-> use {RESEARCH_ONLY[name].clean_alternative}"
+        for name in enabled
+    )
+    return Clearance(
+        mode=getattr(config, "mode", "?"),
+        phase=compliance.phase,
+        research_only_enabled=enabled,
+        deliverable_safe=not enabled,
+        blockers=blockers,
+        disclaimer=results_disclaimer(enabled),
+    )

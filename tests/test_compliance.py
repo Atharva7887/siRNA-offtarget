@@ -10,6 +10,7 @@ from __future__ import annotations
 import pytest
 
 from sirna_ot.compliance import (
+    clearance,
     RESEARCH_ONLY,
     ClearanceError,
     assert_phase_allows,
@@ -199,3 +200,64 @@ def test_the_disclaimer_is_stable_regardless_of_order():
     assert results_disclaimer(["nupack", "viennarna"]) == results_disclaimer(
         ["viennarna", "nupack"]
     )
+
+
+# --------------------------------------------------------------------------- #
+# Clearance report — "the commercial line is clean" as a provable statement
+# --------------------------------------------------------------------------- #
+
+
+def test_a_clean_config_is_deliverable_safe():
+    report = clearance(load_config("public"))
+    assert report.deliverable_safe
+    assert report.blockers == ()
+    assert report.disclaimer is None
+    assert "DELIVERABLE-SAFE" in report.render()
+
+
+def test_client_mode_is_deliverable_safe():
+    """The guarantee that replaces a separate commercial branch.
+
+    A branch is a convention a test cannot check. This is a property of the shipped
+    configuration, asserted every time the suite runs.
+    """
+    report = clearance(_client_config())
+    assert report.deliverable_safe
+    assert report.phase == "deliverable"
+
+
+def test_enabling_a_research_component_makes_it_unsafe_and_says_why():
+    config = load_config(
+        "public", overrides={"compliance": {"research_only_enabled": ["viennarna"]}}
+    )
+    report = clearance(config)
+    assert not report.deliverable_safe
+    assert any("EternaFold" in blocker for blocker in report.blockers)
+    assert report.disclaimer and "re-derived" in report.disclaimer
+
+
+def test_the_report_warns_that_model_weights_carry_the_contamination():
+    """The failure a branch would NOT catch.
+
+    Separating source does not separate artefacts: weights fitted on features computed
+    by a research-only tool are themselves derived from it.
+    """
+    config = load_config(
+        "public", overrides={"compliance": {"research_only_enabled": ["viennarna"]}}
+    )
+    assert "model weights" in clearance(config).render()
+
+
+def test_clearance_is_json_serialisable():
+    import json
+
+    payload = clearance(load_config("public")).to_dict()
+    assert json.loads(json.dumps(payload))["deliverable_safe"] is True
+
+
+def test_a_config_without_compliance_is_not_assumed_safe():
+    class Bare:
+        mode = "improvised"
+
+    report = clearance(Bare())
+    assert not report.deliverable_safe

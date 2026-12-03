@@ -172,7 +172,123 @@ need to defend seed calls.
 
 ---
 
-## 6. The merge worth considering
+## 6. The workflow, end to end
+
+Everything below runs on a laptop. The only external dependency is Docker, for the
+digest-pinned bowtie2 container; there is no GPU step and the compute pod is not needed.
+
+```mermaid
+flowchart TB
+    subgraph REF["Reference — one-off, cached"]
+        R1["sirna-ot fetch --species human_refseq<br/>RefSeq 110, md5-verified, 574 MiB"]
+        R2["sirna-ot extract --species human_refseq<br/>CDS spans from the GenBank flat file<br/>129,484 3' UTRs"]
+        R1 --> R2
+    end
+
+    subgraph L1["Level 1 — deterministic enumeration, no learning"]
+        E1["Seed route<br/>227 guides x 9,181 UTRs<br/>2,084,087 pairs"]
+        E2["Near-match route<br/>bowtie2 --nofw, exhaustive, both strands<br/>53,701 sites"]
+    end
+
+    subgraph L2["Level 2 — labels"]
+        D1["DeepRNAi<br/>1,844,382 rows, 240 siRNAs"]
+        D2["labels.strategy, one config line:<br/>de_count | seed_enrichment<br/>binary | transcript_level"]
+        D1 --> D2
+    end
+
+    R2 --> E1
+    R2 --> E2
+    E1 --> SC["sirna-ot score<br/>validation harness"]
+    E2 --> SC
+    D2 --> SC
+
+    SC --> O1["Project-disjoint AUROC + bootstrap CI"]
+    SC --> O2["Candidate reduction at fixed recall"]
+    SC --> O3["Batch-only control, mandatory"]
+    SC --> O4["Power check"]
+```
+
+### Setup
+
+```bash
+git clone https://github.com/Atharva7887/siRNA-offtarget.git
+cd siRNA-offtarget
+uv venv --python 3.11
+uv pip install -e ".[dev]"
+
+.venv/Scripts/python -m pytest -q -m "not docker"   # 343 pass, 4 skip
+.venv/Scripts/python -m sirna_ot.cli doctor         # checks the aligner container
+```
+
+### Reference data — once, then cached
+
+```bash
+sirna-ot fetch   --species human_refseq
+sirna-ot extract --species human_refseq
+```
+
+`fetch` is pinned to
+`.../annotation_releases/9606/110/GCF_000001405.40_GRCh38.p14/` and md5-verifies both
+files. Nothing in this repo resolves to "latest" — the config validator rejects the
+string outright. Note the annotation release number alone is **not** a pin, since the
+same release is published under several assembly accessions, so `refseq_accession` and
+`taxon_id` are required.
+
+### Labels and the sensitivity report
+
+```bash
+sirna-ot labels --split test --report reports/labels_sensitivity.json
+```
+
+Runs all four strategies and reports how far the conclusions move between them — the
+ρ = −0.145 / 0-of-20 comparison in §2 comes straight out of this. Switching the strategy
+used downstream is one line of `config/default.yaml`:
+
+```yaml
+labels:
+  strategy: seed_enrichment    # de_count | seed_enrichment | binary | transcript_level
+```
+
+### Scoring against measured knockdown
+
+```bash
+sirna-ot score --label-strategy transcript_level --splits project,compound --folds 1 --resamples 100 --with-near-match --report reports/baseline_scores.json
+```
+
+`--with-near-match` runs the bowtie2 route and supplies mismatch geometry. Without it,
+siDirect's full rule degenerates: its score is `1000 × (specificity-window mismatches) +
+Tm`, so with no geometry the first term is 0 and `sidirect_full` becomes
+`sidirect_seed_tm` under a second name. The harness emits that as a warning rather than
+letting two identical rows look like corroboration — worth knowing if you ever wire
+siDirect in.
+
+### Timings, measured on a 16-core laptop
+
+| Step | Cost | Notes |
+|---|---|---|
+| `fetch` (RefSeq 110) | ~2 min | 574 MiB, one-off |
+| `extract` | 25 s | 177,816 transcripts → 129,484 UTRs, **zero** length disagreements |
+| Seed enumeration | 27 s | 2,084,087 (guide, transcript) pairs |
+| Near-match | 93 s | index build + 227 guides × 2 strands |
+| `labels` (full dataset) | ~2 min | all four strategies + sensitivity report |
+| `score` | 345 s | 1.8M instances, 100 cluster-bootstrap resamples |
+
+One cost warning, since it bit us: the **cluster bootstrap dominates everything** at this
+scale. A metric costs ~1.1 s at 600k rows, so 3 folds × 2 splits × 4 scorers × 5 metrics
+× 200 resamples is ~6.7 hours. A single project-disjoint holdout at 100 resamples gives
+the same headline in 345 s. Measure before launching.
+
+### A note on licence tracks
+
+Two paths are kept deliberately separate. The **research path** may use
+non-commercial/research-licensed components; the **ship path** may not. The register in
+`third_party/LICENCES.md` records which state each component is in, and the Mode A/Mode B
+config split is where that gets enforced. If you reuse anything from here, that
+distinction is the thing to carry across.
+
+---
+
+## 7. The merge worth considering
 
 **Run your model through our harness.** It would inherit project-disjoint splits,
 cluster-bootstrap CIs, the mandatory batch-only control and the power check
@@ -186,7 +302,7 @@ attributable".
 
 ---
 
-## 7. Two questions
+## 8. Two questions
 
 1. **How are seed-matched genes defined in your label?** If it is SeedMatchR, we have it
    installed and verified, and we found two things that silently change results: it
