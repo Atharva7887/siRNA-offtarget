@@ -14,8 +14,15 @@ in this repo does it yet.
 
 ## Status
 
-Phases 1 and 2: reference acquisition + pinning, the enumeration engine, and the three
-baselines every later model is measured against. No labels, no features, no models.
+Reference acquisition + pinning, the enumeration engine, the three baselines every later
+model is measured against, and the validation harness that will judge them. **No labels,
+no features, no models** — labels are the next and hardest step.
+
+The harness is built *before* the first model, deliberately (§6.3). It refuses to emit a
+headline metric without a confidence interval and a stated split type, and its power
+check corrects the build prompt: demonstrating ρ≈0.45 needs **41** held-out compounds
+for 80% power, not the 20–30 stated. See
+**[docs/validation_harness.md](docs/validation_harness.md)**.
 
 **Validated end-to-end on the full human transcriptome** (GENCODE v50): 382,428
 transcripts, 357,575 3′ UTRs. One-off reference cost ~25 min; marginal cost ~4.3 min per
