@@ -163,6 +163,111 @@ class EnumerationConfig(_Base):
     near_match: NearMatchConfig = Field(default_factory=NearMatchConfig)
 
 
+class SiDirectBaselineConfig(_Base):
+    """§4.1. The threshold is config, never a constant in code.
+
+    The published 21.5 degC comes from Freier 1986 parameters; `thermo.py` uses
+    Xia 1998, a different Tm scale, and Tm also moves with strand concentration. So the
+    number must be re-derived. `tm_threshold_provenance` records whether that has
+    happened; while it reads `published_freier_1986` the caveat travels into every
+    metric object the rule produces.
+    """
+
+    seed_start: int = 2
+    seed_end: int = 8
+    #: Total strand concentration C_T, mol/L. Tm is meaningless without it.
+    strand_concentration_m: float = 1e-6
+    tm_threshold_c: float = 21.5
+    tm_threshold_provenance: Literal["published_freier_1986", "rederived"] = (
+        "published_freier_1986"
+    )
+    specificity_window: list[int] = Field(default_factory=lambda: [2, 20])
+    min_mismatches: int = 2
+
+    @model_validator(mode="after")
+    def _window(self) -> "SiDirectBaselineConfig":
+        if len(self.specificity_window) != 2:
+            raise ValueError("specificity_window must be [start, end]")
+        start, end = self.specificity_window
+        if start < 1 or end < start:
+            raise ValueError("specificity_window must satisfy 1 <= start <= end")
+        if self.strand_concentration_m <= 0:
+            raise ValueError("strand_concentration_m must be positive")
+        return self
+
+
+class SiSpotrBaselineConfig(_Base):
+    """§4.2. Weights are refittable parameters, not constants."""
+
+    weights: dict[str, float] = Field(
+        default_factory=lambda: {
+            "8mer": 14.6,
+            "7mer-m8": 7.7,
+            "7mer-A1": 6.6,
+            "6mer": 3.6,
+        }
+    )
+    weights_provenance: str = "published siSPOTR weights"
+
+    @model_validator(mode="after")
+    def _weights(self) -> "SiSpotrBaselineConfig":
+        if not self.weights_provenance.strip():
+            raise ValueError("weights_provenance must say where the weights came from")
+        negative = {k: v for k, v in self.weights.items() if v < 0}
+        if negative:
+            raise ValueError(f"POTS weights must be non-negative, got {negative}")
+        return self
+
+
+class BatchOnlyBaselineConfig(_Base):
+    """§4.3. Features describe the experiment, never the compound."""
+
+    features: list[str] = Field(
+        default_factory=lambda: [
+            "experiment",
+            "batch",
+            "cell_system",
+            "dose_band",
+            "timepoint",
+            "platform",
+        ]
+    )
+    #: Refuse to fit when a context feature determines compound identity for more than
+    #: this share of instances -- then it is a compound id under another name.
+    leakage_tolerance: float = 0.5
+
+    @model_validator(mode="after")
+    def _features(self) -> "BatchOnlyBaselineConfig":
+        if not self.features:
+            raise ValueError("the batch-only control needs at least one feature")
+        if not 0.0 < self.leakage_tolerance <= 1.0:
+            raise ValueError("leakage_tolerance must be in (0, 1]")
+        # Same deny-list the control itself applies, enforced at config-load time so a
+        # bad config fails before anything is fitted.
+        from sirna_ot.baselines.batch_only import assert_context_only
+
+        assert_context_only(self.features)
+        return self
+
+
+class BaselinesConfig(_Base):
+    recall_targets: list[float] = Field(default_factory=lambda: [0.90, 0.95, 0.99])
+    sidirect: SiDirectBaselineConfig = Field(default_factory=SiDirectBaselineConfig)
+    sispotr: SiSpotrBaselineConfig = Field(default_factory=SiSpotrBaselineConfig)
+    batch_only: BatchOnlyBaselineConfig = Field(
+        default_factory=BatchOnlyBaselineConfig
+    )
+
+    @model_validator(mode="after")
+    def _targets(self) -> "BaselinesConfig":
+        if not self.recall_targets:
+            raise ValueError("at least one recall target is required")
+        bad = [t for t in self.recall_targets if not 0.0 < t <= 1.0]
+        if bad:
+            raise ValueError(f"recall targets must be in (0, 1], got {bad}")
+        return self
+
+
 class OutputConfig(_Base):
     candidate_table_columns: list[str]
 
@@ -193,6 +298,7 @@ class Config(_Base):
     paths: PathsConfig = Field(default_factory=PathsConfig)
     refdata: RefdataConfig
     enumeration: EnumerationConfig = Field(default_factory=EnumerationConfig)
+    baselines: BaselinesConfig = Field(default_factory=BaselinesConfig)
     output: OutputConfig
     storage: StorageConfig = Field(default_factory=StorageConfig)
 

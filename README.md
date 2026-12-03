@@ -5,7 +5,7 @@ Hybridisation-dependent siRNA off-target prediction.
 | Level | Question | Status |
 |---|---|---|
 | 1 | Could the guide bind an unintended transcript? | **Phase 1 — built.** Deterministic. No ML. |
-| 2 | Of those candidates, which transcripts measurably fall? | Not started. This is what we predict. |
+| 2 | Of those candidates, which transcripts measurably fall? | **Phase 2 — baselines built.** No labels yet. |
 | 3 | Does that silencing change a pathway or phenotype? | Out of scope. |
 
 Level 1 over-produces by design. The commercial value is in **cutting the candidate
@@ -14,8 +14,8 @@ in this repo does it yet.
 
 ## Status
 
-Phase 1 only: reference acquisition + pinning, and the enumeration engine. No baselines,
-no labels, no features, no models.
+Phases 1 and 2: reference acquisition + pinning, the enumeration engine, and the three
+baselines every later model is measured against. No labels, no features, no models.
 
 **Validated end-to-end on the full human transcriptome** (GENCODE v50): 382,428
 transcripts, 357,575 3′ UTRs. One-off reference cost ~25 min; marginal cost ~4.3 min per
@@ -130,8 +130,14 @@ Follows the build prompt's layout. Three modules were added that it did not name
   explicit `UTR3:` spans; Ensembl cDNA FASTA does not, so rat and cynomolgus need GTF
   parsing. Raises `NotImplementedError` with that explanation rather than returning an
   empty result. The near-match route works for all four species today.
-- **No real transcriptome has been run yet.** Correctness is established on fixtures
-  with planted sites. Runtime and memory on full GENCODE v50 are unmeasured.
+- **No labels yet.** The Phase-2 baselines are validated against published
+  *predictions* and exercised end-to-end on synthetic held-out sets. Nothing has been
+  compared against measured knockdown, because §5 has not run.
+- **The siDirect 21.5 °C threshold has not been re-derived.** It comes from Freier 1986
+  parameters; we compute Tm with Xia 1998, a different scale. Ranking is unaffected; the
+  binary verdict carries the caveat into every report until it is refitted.
+- **POTS percentile conversion is missing.** Ranking works on the raw score; the
+  human-readable percentile needs the seed route over all 16,384 7-mers (~41 CPU-hours).
 - **R is not installed** on the current build machine; SeedMatchR (Phase 3) will need it.
 - **`third_party/LICENCES.md` has two open questions** needing human sign-off: the
   bowtie2 GPL process-boundary rationale, and ViennaRNA's commercial terms.

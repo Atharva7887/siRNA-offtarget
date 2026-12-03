@@ -92,6 +92,55 @@ enumeration:
       effort_D: 25
       effort_R: 4
 
+# --------------------------------------------------------------------------- #
+# Phase 2 baselines (section 4). Every learned model is compared against these,
+# on the same split, in the same metric shape.
+# --------------------------------------------------------------------------- #
+baselines:
+  # The commercial number is candidate reduction at fixed recall, not AUC.
+  recall_targets: [0.90, 0.95, 0.99]
+
+  sidirect:
+    seed_start: 2
+    seed_end: 8
+    # Total strand concentration C_T, mol/L. Tm is undefined without it, and any
+    # threshold in degrees Celsius is only meaningful alongside this value.
+    strand_concentration_m: 1.0e-6
+    # The PUBLISHED threshold, derived with Freier 1986 parameters. We compute Tm
+    # with Xia 1998, which is a different scale, so this number does NOT transfer.
+    # It is here as a documented starting point, not an endorsement. Set
+    # tm_threshold_provenance to "rederived" once it has been refitted on real data
+    # with stated uncertainty; until then the caveat is attached to every result.
+    tm_threshold_c: 21.5
+    tm_threshold_provenance: published_freier_1986
+    specificity_window: [2, 20]
+    min_mismatches: 2
+
+  sispotr:
+    # Published per-site-class repression magnitudes (percent of transcripts bearing
+    # the site that are measurably repressed). Refittable -- change these and the
+    # provenance string together, never one without the other.
+    weights:
+      8mer: 14.6
+      7mer-m8: 7.7
+      7mer-A1: 6.6
+      6mer: 3.6
+    weights_provenance: published siSPOTR weights
+
+  batch_only:
+    # Experimental context ONLY. Nothing here may describe the compound; the loader
+    # rejects names like guide_gc or seed_tm outright.
+    features:
+      - experiment
+      - batch
+      - cell_system
+      - dose_band
+      - timepoint
+      - platform
+    # Refuse to fit when a feature determines compound identity for more than this
+    # share of rows -- one compound per plate makes "batch" a compound id in disguise.
+    leakage_tolerance: 0.5
+
 output:
   # Column order is fixed and explicit so output is byte-identical across pandas versions.
   candidate_table_columns:
