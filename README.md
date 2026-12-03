@@ -17,6 +17,11 @@ in this repo does it yet.
 Phase 1 only: reference acquisition + pinning, and the enumeration engine. No baselines,
 no labels, no features, no models.
 
+**Validated end-to-end on the full human transcriptome** (GENCODE v50): 382,428
+transcripts, 357,575 3′ UTRs. One-off reference cost ~25 min; marginal cost ~4.3 min per
+compound across both strands. The exhaustive near-match search is viable at full
+`-a` exhaustiveness — no narrowing of §3.3 needed. See **[docs/phase1_results.md](docs/phase1_results.md)**.
+
 ## Quick start
 
 ```bash

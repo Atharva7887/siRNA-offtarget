@@ -160,7 +160,10 @@ def main() -> int:
                 print(f"    {key:28} {per_query[name][key]:>9,}")
         print(f"    {'TOTAL':28} {per_query[name]['TOTAL']:>9,}")
 
-    out = Path(config.paths.reports_dir) / "benchmark_phase1.json"
+    # Name the file after the routes run. A fixed name meant the second invocation
+    # silently overwrote the first one's numbers.
+    slug = "_".join(sorted(routes))
+    out = Path(config.paths.reports_dir) / f"benchmark_phase1_{slug}.json"
     write_text_atomic(out, canonical_json(results))
     print(f"\nwrote {out}")
     return 0
