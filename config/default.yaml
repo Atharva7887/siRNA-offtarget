@@ -51,6 +51,17 @@ refdata:
       release: "116"
       assembly: Macaca_fascicularis_6.0
       ensembl_species: macaca_fascicularis
+    # Dataset-scoped reference (Phase 3.5), NOT the production one -- human/GENCODE 50
+    # stays that. DeepRNAi's readout transcripts are RefSeq accessions, and mapping them
+    # onto GENCODE was measured and rejected: only 8,474 of 9,189 map at all, and just
+    # 7,487 (81.5%) would be scored against a byte-identical 3' UTR. The 703 XM_
+    # (Gnomon-predicted) accessions have no GENCODE counterpart in principle.
+    human_refseq:
+      source: refseq
+      release: "110"                        # NCBI annotation release; never "latest"
+      assembly: GRCh38.p14
+      refseq_accession: GCF_000001405.40    # the release number alone is not a pin
+      taxon_id: "9606"
 
 enumeration:
   seed:

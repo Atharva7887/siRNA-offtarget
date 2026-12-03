@@ -50,6 +50,8 @@ Build spec: `C:\Users\INDISKAAI_LAPTOP_3\Downloads\BUILD_PROMPT_sirna_offtarget.
 | Legacy Java siSPOTR repo | `C:\IndiskaAI\siRNA\sispotr-project` — **reference only**, GPL |
 | Local venv | `.venv` — **Python 3.11.15**. Do not delete. |
 | Reference data cache | `data/cache/refdata/human/gencode-50/` (~900 MiB, re-downloadable) |
+| RefSeq cache (dataset-scoped) | `data/cache/refdata/human_refseq/refseq-110/` (~574 MiB, md5-verified) |
+| DeepRNAi dataset | `data/raw/deeprnai/` (68 MiB, CC BY 4.0) |
 | bowtie2 index | `data/work/human/transcripts.*.bt2l` (2,167 MiB, ~25 min to rebuild) |
 
 ```bash
@@ -84,10 +86,10 @@ set globally and commits fail without it.
 | 1 — Enumeration | §3 | ✅ **Done.** Validated on full human transcriptome. |
 | 2 — Baselines | §4 | ✅ **Done.** POTS matches published values within 2.8%. |
 | Validation harness | §6.3 | ✅ **Done.** Built before the first model, as required. |
-| 3 — Labels | §5 | ✅ **Done.** Four strategies, one config line, sensitivity report. See `docs/phase3_labels.md`. |
-| **3.5 — RefSeq refdata** | §3.1 | ⬅ **NEXT.** Needed to score the baselines on DeepRNAi. |
-| 4 — Features | §6.1 | Unblocked by labels; wants 3.5 first. |
-| 5 — Models | §6.2 | Unblocked by labels. |
+| 3 — Labels | §5 | ✅ **Done.** Four strategies, one config line, sensitivity report. `docs/phase3_labels.md`. |
+| 3.5 — RefSeq refdata + first scoring | §3.1, §4 | ✅ **Done.** Baselines scored on measured knockdown. `docs/phase3_5_refseq_scoring.md`. |
+| **4 — Features** | **§6.1** | ⬅ **NEXT.** |
+| 5 — Models | §6.2 | Blocked on features. |
 
 ### Headline results so far
 

@@ -6,6 +6,7 @@
     sirna-ot extract  --species human    derive 3' UTRs + gene map
     sirna-ot enumerate --species human --guide ACGU... --query-id CMP-001
     sirna-ot labels   --dataset deeprnai  build Level-2 labels + sensitivity report
+    sirna-ot score    --dataset deeprnai  score the baselines on measured knockdown
 """
 
 from __future__ import annotations
@@ -240,6 +241,100 @@ def cmd_labels(args, config) -> int:
     return 0
 
 
+def cmd_score(args, config) -> int:
+    """Phase 3.5. Score the baselines against measured knockdown (§4 x §5).
+
+    The first time anything in this repo is measured against real silencing rather than
+    against published predictions or synthetic data.
+    """
+    from sirna_ot.canonical import canonical_json, write_text_atomic
+    from sirna_ot.enumerate.readout_sites import enumerate_readout_sites, load_utr_fasta
+    from sirna_ot.labels import SuppliedSeedAnnotator, build_strategy
+    from sirna_ot.labels.benchmark import score_baselines
+    from sirna_ot.labels.deeprnai import load as load_deeprnai
+    from sirna_ot.refdata.fetch import species_cache_dir
+
+    if args.dataset != "deeprnai":
+        raise SystemExit(f"unknown dataset {args.dataset!r}")
+
+    started = time.time()
+    key, ref = config.species(args.species)
+    utr_path = (
+        species_cache_dir(Path(config.paths.cache_dir), key, ref)
+        / "derived"
+        / "three_prime_utr.fa"
+    )
+
+    print(f"loading {args.dataset} ...")
+    dataset, supplied = load_deeprnai(args.path, split=args.split)
+    print(
+        f"  {len(dataset.records)} compounds, {len(dataset.measurements):,} measurements"
+    )
+
+    print(f"loading 3' UTRs from {key} ({ref.source}-{ref.release}) ...")
+    utrs = load_utr_fasta(utr_path)
+    guides = sorted({record.guide.upper() for record in dataset.records})
+    transcripts = sorted({m.transcript_id for m in dataset.measurements})
+    print(f"  {len(utrs):,} UTRs available; {len(transcripts):,} readouts requested")
+
+    print("enumerating seed sites (our Phase-1 route) ...")
+    sites = enumerate_readout_sites(guides, utrs, transcripts=transcripts)
+    described = sites.describe()
+    print(
+        f"  {described['pairs_enumerated']:,} pairs, "
+        f"{described['pairs_with_at_least_one_site']:,} with >=1 site, "
+        f"{described['missing_transcripts']} readout(s) had no 3' UTR "
+        f"[{time.time() - started:.1f}s]"
+    )
+    # Flatten to the (guide, transcript) keying the benchmark expects. Only pairs with
+    # at least one site are present; the rest are genuine zeros, which is exactly what
+    # `on_missing_pair="zero"` means here -- every guide WAS enumerated against every
+    # transcript, so an absent pair is "searched, nothing found", not "unsearched".
+    site_counts = {
+        (guide, transcript_id): tally
+        for guide, per_transcript in sites.counts.items()
+        for transcript_id, tally in per_transcript.items()
+    }
+
+    label_config = config.labels.to_label_config()
+    if args.label_strategy:
+        from dataclasses import replace as _replace
+
+        label_config = _replace(label_config, strategy=args.label_strategy)
+    print(f"\nbuilding labels (strategy={label_config.strategy}) ...")
+    annotator = SuppliedSeedAnnotator(table=supplied)
+    label_set = build_strategy(label_config, annotator=annotator).label(dataset)
+    print(f"  {label_set.n:,} labels at unit {label_set.unit}")
+
+    split_types = tuple(s for s in args.splits.split(",") if s)
+    print(
+        f"\nscoring baselines across {split_types} splits "
+        f"({args.folds} folds, {args.resamples} bootstrap resamples) ..."
+    )
+    report = score_baselines(
+        dataset,
+        label_set,
+        site_counts,
+        config,
+        threshold=args.threshold,
+        split_types=split_types,
+        n_folds=args.folds,
+        n_resamples=args.resamples,
+    )
+    print()
+    print(report.render())
+
+    if args.report:
+        path = Path(args.report)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = report.to_dict()
+        payload["enumeration"] = described
+        write_text_atomic(path, canonical_json(payload))
+        print(f"\nwrote {path}")
+    print(f"elapsed: {time.time() - started:.1f}s")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="sirna-ot", description=__doc__)
     parser.add_argument("--mode", default="public", help="config mode (default: public)")
@@ -287,6 +382,35 @@ def build_parser() -> argparse.ArgumentParser:
     )
     labels.add_argument("--report", default=None, help="write the report JSON here")
     labels.set_defaults(func=cmd_labels)
+
+    score = sub.add_parser(
+        "score", help="score the baselines against measured knockdown (§4 x §5)"
+    )
+    score.add_argument("--dataset", default="deeprnai")
+    score.add_argument(
+        "--path", default="data/raw/deeprnai/deeprnai_dataset.csv.gz"
+    )
+    score.add_argument(
+        "--species", default="human_refseq",
+        help="reference whose 3' UTRs the readouts are scored against",
+    )
+    score.add_argument("--split", default="all", choices=["all", "train", "test"])
+    score.add_argument(
+        "--label-strategy", default=None,
+        help="override config labels.strategy for this run",
+    )
+    score.add_argument(
+        "--threshold", type=float, default=None,
+        help="required for a continuous label set; binarises it",
+    )
+    score.add_argument(
+        "--splits", default="project,compound",
+        help="comma-separated split types; random_row is costly at this scale",
+    )
+    score.add_argument("--folds", type=int, default=5)
+    score.add_argument("--resamples", type=int, default=400)
+    score.add_argument("--report", default=None)
+    score.set_defaults(func=cmd_score)
 
     return parser
 

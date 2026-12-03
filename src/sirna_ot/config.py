@@ -46,11 +46,17 @@ class PathsConfig(_Base):
 
 
 class SpeciesRef(_Base):
-    source: Literal["gencode", "ensembl"]
+    source: Literal["gencode", "ensembl", "refseq"]
     release: str
     assembly: str
     lineage: Literal["human", "mouse"] | None = None
     ensembl_species: str | None = None
+    #: RefSeq assembly accession, e.g. GCF_000001405.40. Part of the path *and* of the
+    #: pin: the same annotation release number is published under several assembly
+    #: accessions, so the release alone does not identify the files.
+    refseq_accession: str | None = None
+    #: RefSeq taxonomy id, e.g. 9606. Also part of the path.
+    taxon_id: str | None = None
 
     @field_validator("release")
     @classmethod
@@ -68,6 +74,18 @@ class SpeciesRef(_Base):
             raise ValueError("gencode species require a 'lineage' (human|mouse)")
         if self.source == "ensembl" and not self.ensembl_species:
             raise ValueError("ensembl species require an 'ensembl_species' name")
+        if self.source == "refseq":
+            missing = [
+                name
+                for name in ("refseq_accession", "taxon_id")
+                if not getattr(self, name)
+            ]
+            if missing:
+                raise ValueError(
+                    f"refseq species require {missing}. The annotation release number "
+                    "alone does not identify the files: the same release is published "
+                    "under several assembly accessions."
+                )
         return self
 
 
