@@ -59,10 +59,14 @@ def site_requests(
     for site in classify_seed_sites(
         guide, region, seed_start=seed_start, seed_end=seed_end
     ):
-        end_1based = site.end + 1  # SeedSite.end is 0-based inclusive
-        requests.append((end_1based, site.length))
+        # SeedSite coordinates are **1-based inclusive** (see its docstring), and
+        # RNAplfold's _lunp rows are 1-based positions, so `site.end` is already the
+        # row we want. Adding 1 here reads the window one base 3' of the real site --
+        # at l=1 that is a different nucleotide entirely, and a site ending at the
+        # last base of the UTR falls off the end and is silently dropped.
+        requests.append((site.end, site.length))
         for length in context_lengths:
-            requests.append((end_1based, length))
+            requests.append((site.end, length))
     return requests
 
 
@@ -119,12 +123,13 @@ class StructureFamily:
         for site in classify_seed_sites(
             instance.guide, region, seed_start=self.seed_start, seed_end=self.seed_end
         ):
-            end_1based = site.end + 1
-            whole = self.lookup.unpaired(transcript_id, end_1based, site.length)
+            # 1-based inclusive already; see site_requests. Must match it exactly, or
+            # the lookup misses every key the precompute wrote.
+            whole = self.lookup.unpaired(transcript_id, site.end, site.length)
             if whole is not None:
                 site_values.append(whole)
             for length in self.context_lengths:
-                value = self.lookup.unpaired(transcript_id, end_1based, length)
+                value = self.lookup.unpaired(transcript_id, site.end, length)
                 if value is not None:
                     context_values[length].append(value)
 

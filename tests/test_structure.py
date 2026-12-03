@@ -13,6 +13,7 @@ import pytest
 
 from sirna_ot.baselines.base import Instance
 from sirna_ot.compliance import ClearanceError
+from sirna_ot.enumerate.seed import classify_seed_sites
 from sirna_ot.config import load_config
 from sirna_ot.features.accessibility import (
     AccessibilityError,
@@ -417,3 +418,75 @@ def test_precomputed_scorer_refits_without_mutating():
     assert fitted is not scorer
     assert scorer.model is None          # original untouched across folds
     assert len(fitted.score(instances[:5])) == 5
+
+
+# --------------------------------------------------------------------------- #
+# Coordinate convention — the off-by-one that agrees with itself
+# --------------------------------------------------------------------------- #
+
+
+def test_site_requests_use_the_sites_own_last_base():
+    """SeedSite coordinates are 1-based inclusive; _lunp rows are 1-based positions.
+
+    This is the bug class that does not announce itself: if `site_requests` and
+    `StructureFamily.compute` both add the same offset, they agree with each other,
+    every key resolves, nothing errors -- and every value describes a window shifted
+    off the real site. So this asserts against the SITE, not against the other half of
+    the code.
+    """
+    region = "TTTT" + "G" + "CGCGTA" + "A" + "TTTT"
+    sites = classify_seed_sites(GUIDE, region)
+    assert len(sites) == 1
+    site = sites[0]
+    assert (site.start, site.end, site.length) == (5, 12, 8)
+    # The planted 8mer really does occupy 1-based 5..12.
+    assert region[site.start - 1 : site.end] == "GCGCGTAA"
+
+    requests = site_requests(GUIDE, region, context_lengths=(1, 8))
+    ends = {end for end, _ in requests}
+    assert ends == {site.end}, f"expected row {site.end}, got {ends}"
+    assert (site.end, site.length) in requests
+
+
+def test_a_site_at_the_very_end_of_the_utr_is_still_scored():
+    """An off-by-one here runs past the sequence and silently drops the site."""
+    region = "TTTT" + "G" + "CGCGTA" + "A"   # 8mer ends at the final base
+    sites = classify_seed_sites(GUIDE, region)
+    assert sites and sites[0].end == len(region)
+    requests = site_requests(GUIDE, region, context_lengths=(1,))
+    assert all(end <= len(region) for end, _ in requests)
+
+    lookup = AccessibilityLookup(transcripts={"T1"})
+    for end, length in requests:
+        lookup.values[("T1", end, length)] = 0.77
+    family = StructureFamily(lookup=lookup, utrs={"T1": region}, context_lengths=(1,))
+    values = family.compute(Instance(compound_id="c", transcript_id="T1", guide=GUIDE))
+    assert values["struct_present"] == 1.0
+    assert values["struct_site_acc_max"] == pytest.approx(0.77)
+
+
+def test_family_reads_the_position_the_precompute_wrote():
+    """End-to-end on a profile whose values encode their own position.
+
+    unpaired(i, l) = i/1000 + l/100, so a shifted read produces a different number
+    rather than a missing key.
+    """
+    region = "TTTT" + "G" + "CGCGTA" + "A" + "TTTT"
+    site = classify_seed_sites(GUIDE, region)[0]
+    profile = UnpairedProfile(
+        transcript_id="T1",
+        length=len(region),
+        max_unpaired=15,
+        values={
+            i: {l: i / 1000 + l / 100 for l in range(1, 16)}
+            for i in range(1, len(region) + 1)
+        },
+    )
+    lookup = AccessibilityLookup()
+    lookup.add_profile(profile, site_requests(GUIDE, region, context_lengths=(1,)))
+    family = StructureFamily(lookup=lookup, utrs={"T1": region}, context_lengths=(1,))
+    values = family.compute(Instance(compound_id="c", transcript_id="T1", guide=GUIDE))
+    assert values["struct_site_acc_max"] == pytest.approx(
+        site.end / 1000 + site.length / 100
+    )
+    assert values["struct_u1_max"] == pytest.approx(site.end / 1000 + 1 / 100)

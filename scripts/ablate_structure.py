@@ -195,11 +195,30 @@ def main() -> int:
         features=tuple(config.baselines.batch_only.features)
     ).fit(instances, labels, strict=False)
 
+    # Leave-one-out and family-alone coincide whenever there are exactly two families:
+    # dropping A leaves B, which is also "B alone". Fitting both would train the same
+    # model twice and print it under two names, which reads as corroboration when it is
+    # the same number. Deduplicate on the column set, keeping the first (clearer) name.
     variants: dict[str, FeatureSet] = {"all": full}
     for dropped, remaining in full.ablations():
         variants[f"without_{dropped}"] = remaining
     for only, alone in full.solos():
         variants[f"only_{only}"] = alone
+
+    seen: dict[tuple[str, ...], str] = {}
+    deduped: dict[str, FeatureSet] = {}
+    aliases: dict[str, str] = {}
+    for tag, feature_set in variants.items():
+        key = feature_set.columns
+        if key in seen:
+            aliases[tag] = seen[key]
+            continue
+        seen[key] = tag
+        deduped[tag] = feature_set
+    variants = deduped
+    if aliases:
+        print("  identical feature sets collapsed: "
+              + ", ".join(f"{a} == {b}" for a, b in sorted(aliases.items())))
 
     print("precomputing the feature matrix ...")
     t_pre = time.time()
@@ -229,7 +248,7 @@ def main() -> int:
     )
 
     headline_split = split_types[0]
-    print(f"\n=== AUROC, {headline_split}-disjoint (mean over folds) ===")
+    print(f"\n=== AUROC, {headline_split}-disjoint (per-fold mean; bracket = mean of per-fold CI bounds, NOT pooled) ===")
     rows = []
     for tag in list(variants) + ["batch_only"]:
         name = control.name if tag == "batch_only" else f"lin_{tag}"
@@ -247,6 +266,13 @@ def main() -> int:
         delta = by_tag["all"]["mean"] - by_tag["without_structure"]["mean"]
         print(f"\n  structure contributes: {delta:+.4f} AUROC "
               f"(all - without_structure)")
+        # A per-fold spread is the only honest yardstick here: the bracket above is the
+        # mean of per-fold CI bounds, not a pooled interval, so it cannot be read as a
+        # significance test on the delta.
+        spread = by_tag["all"]["ci_high"] - by_tag["all"]["ci_low"]
+        if abs(delta) < spread:
+            print(f"  -> smaller than the within-fold CI width ({spread:.4f}). "
+                  "Not distinguishable from zero at this sample size.")
 
     for target in recall_targets:
         print(
@@ -264,6 +290,18 @@ def main() -> int:
 
     print("\n=== power ===")
     print("  " + report.power["message"])
+
+    # Direction matters as much as magnitude: the mechanistic hypothesis predicts
+    # that MORE accessible sites repress MORE, i.e. a positive coefficient on
+    # accessibility. A strong negative would mean the feature is working, but not
+    # for the reason claimed -- worth seeing rather than inferring from AUROC.
+    coefficients = report.scorers.get("lin_all", {}).get("coefficients")
+    if coefficients:
+        struct = {k: v for k, v in coefficients.items() if k.startswith("struct_")}
+        if struct:
+            print("\n=== structure coefficients in lin_all (last fold) ===")
+            for name, value in sorted(struct.items(), key=lambda kv: -abs(kv[1])):
+                print(f"  {name:26} {value:+.4f}")
 
     payload = report.to_dict()
     payload["ablation"] = {
