@@ -6,25 +6,14 @@ Continuity file for picking up this project in a new session. Updated **2026-12-
 > `docs/phase1_results.md`, `docs/phase2_baselines.md`, `docs/validation_harness.md`.
 > Do not re-derive decisions already recorded in `third_party/LICENCES.md`.
 
-## ⏳ IN FLIGHT at the moment this was written
+## ⏳ IN FLIGHT
 
-A **conda env build is running on the pod** and was not finished when the session ended:
+**Nothing.** The pod conda env finished and SeedMatchR 2.0.0 is installed into it.
+The working tree is clean and the suite is green.
 
-```bash
-ssh root@213.173.105.96 -p 28462 -i ~/.ssh/id_ed25519
-tail -5 /workspace/siRNA/logs/bootstrap.log
-ls /workspace/siRNA/env/bin/{python,R,bowtie2}       # exist => it finished
-```
-
-The command that was launched (re-run it if the env is missing or broken):
-
-```bash
-/workspace/miniforge3/bin/conda create -y -p /workspace/siRNA/env \
-  -c conda-forge -c bioconda python=3.11 'r-base=4.5' bowtie2 samtools pip
-```
-
-**Do not add ViennaRNA to that list** — see §5. Nothing downstream of this had started,
-so no partial work is at risk; the repo is clean and all 241 tests pass.
+> **The pod should be STOPPED.** Phase 3 runs entirely on the laptop. `/workspace` is a
+> persistent network volume, so `/workspace/siRNA/env` (python 3.11.18, R 4.5.3,
+> bowtie2 2.5.5, SeedMatchR 2.0.0) survives a stop. Endpoints rotate on restart.
 
 ---
 
@@ -65,9 +54,23 @@ Build spec: `C:\Users\INDISKAAI_LAPTOP_3\Downloads\BUILD_PROMPT_sirna_offtarget.
 
 ```bash
 cd C:/IndiskaAI/siRNA/sirna-offtarget
-.venv/Scripts/python -m pytest -q -m "not docker"    # 241 tests, all passing
+.venv/Scripts/python -m pytest -q -m "not docker"    # 268 tests
 .venv/Scripts/python -m pytest -q                    # adds docker-dependent tests
 ```
+
+**Correction to a figure this file carried before:** it claimed 241 passing tests. The
+real count at commit 01d8c56 was **230** (verified by running it in the main checkout);
+241 was never right. Phase 3 adds 38, giving **268**.
+
+**Running the suite from a git worktree** needs the worktree's own `src` on the path,
+because the venv's editable install points at the main checkout:
+
+```bash
+PYTHONPATH=<worktree>/src .venv/Scripts/python -m pytest -q -m "not docker"
+```
+
+Four `test_thermo.py` tests skip in a worktree (they locate the siSPOTR SPS table by a
+path relative to the checkout); they pass in the main checkout.
 
 **Git identity is set locally in this repo** (`git config --local`), because it is not
 set globally and commits fail without it.
@@ -81,9 +84,10 @@ set globally and commits fail without it.
 | 1 — Enumeration | §3 | ✅ **Done.** Validated on full human transcriptome. |
 | 2 — Baselines | §4 | ✅ **Done.** POTS matches published values within 2.8%. |
 | Validation harness | §6.3 | ✅ **Done.** Built before the first model, as required. |
-| **3 — Labels** | **§5** | ⬅ **NEXT. The bottleneck.** |
-| 4 — Features | §6.1 | Blocked on labels. |
-| 5 — Models | §6.2 | Blocked on labels. |
+| 3 — Labels | §5 | ✅ **Done.** Four strategies, one config line, sensitivity report. See `docs/phase3_labels.md`. |
+| **3.5 — RefSeq refdata** | §3.1 | ⬅ **NEXT.** Needed to score the baselines on DeepRNAi. |
+| 4 — Features | §6.1 | Unblocked by labels; wants 3.5 first. |
+| 5 — Models | §6.2 | Unblocked by labels. |
 
 ### Headline results so far
 
@@ -99,6 +103,24 @@ set globally and commits fail without it.
 - **Power check corrects the build prompt**: §6.3 says 20–30 held-out compounds
   demonstrate ρ≈0.45. Real figure is **41** for 80% power (20 gives 47%, 30 gives 66%).
   **Scope engagements for ≥41 held-out compounds from held-out projects.**
+- **Phase 3 — the label strategy changes the answer completely.** On DeepRNAi, DE-count
+  and seed-enrichment rank the same 251 units at Spearman **ρ = −0.145** and share
+  **0 of 20** shortlisted compounds (held-out split: ρ = −0.052, 0/20). SIDP492 silences
+  **2,031** transcripts with a seed odds ratio of 1.17 — cytotoxicity, not hybridisation.
+  SIDP1173 silences **66** with an odds ratio of **24**. Our features are hybridisation
+  features, so a DE-count label would make the model predict something it cannot see.
+  Independently reproduced with pandas to 4 s.f.
+- **Chemistry is load-bearing in real data.** DeepRNAi has 240 siRNA ids on **227
+  sequences**. SIDP1896 and SIDP1911 share a 23-mer, cell line and format, differing only
+  in chemistry: one silences 74 transcripts, the other **0**. Across the six clean pairs,
+  **756 / 43,304** shared (compound, transcript) pairs carry opposite labels from
+  chemistry alone.
+- **A §5 premise does not hold on DeepRNAi.** §5 says highly expressed transcripts are
+  easier to call changed, so a naive count partly measures depth. Measured: the down-call
+  rate runs **2.19% → 2.50%** across baseline-TPM deciles, a ratio of **1.14×**, and the
+  log2FC s.d. is flat (0.263 → 0.258) — because the depositor floor-filtered at 5 TPM.
+  What *is* present is the opposite confound: seed-match rate falls **30.1% → 15.0%**
+  across the same deciles. Stratification is right, for the other reason.
 
 ---
 
@@ -121,8 +143,16 @@ Costs **$1.287/hr** — tell the user to stop it when idle.
 | System Python | 3.8.10 — **too old**, the pipeline needs 3.10+ (`dataclass(slots=True)`) |
 | Pre-existing conda | **`/workspace/miniforge3/bin/conda` (26.9.4), with R 4.5.3** |
 
-**Why the pod matters:** Phase 3 needs **R** for SeedMatchR, which is not installed on
-the Windows laptop. Phase 4 needs an accessibility engine at scale.
+**Why the pod matters:** it carries **R** for SeedMatchR, and Phase 4 needs an
+accessibility engine at scale. Phase 3 itself runs on the laptop.
+
+**`/workspace/siRNA/env` now holds** python 3.11.18, R 4.5.3, bowtie2 2.5.5 and
+**SeedMatchR 2.0.0** (MIT). Install note for a rebuild: `remotes::install_github` **fails**
+on SeedMatchR — `remotes` 2.5.0 truncates the API-fetched `DESCRIPTION` by character
+count rather than byte count, and the file contains two U+2019 characters, so the last
+field is cut and `read.dcf` rejects it. Use `git clone` + `R CMD INSTALL` instead;
+`/workspace/siRNA/bin/install_seedmatchr.sh` records the whole recipe, and
+`/workspace/siRNA/bin/seedmatchr_smoke.R` is a verified smoke test.
 
 ### Genomics volume — assessed, not useful for labels
 
@@ -165,8 +195,17 @@ All in `third_party/LICENCES.md` with reasoning. Summary of the binding ones:
 
 ## 6. Known gaps
 
-- **No labels.** Everything is validated against published *predictions* or synthetic
-  data. Nothing has touched measured knockdown.
+- **The baselines have still not been scored on measured knockdown.** Labels now exist
+  (Phase 3) and DeepRNAi is ingested, but our enumeration cannot yet reach its RefSeq
+  readout transcripts — see §7. This is the single most valuable open item.
+- **The DeepRNAi label numbers use the dataset's own seed annotation**
+  (`best_match_type`), not ours. Honest and labelled as third-party in the report, but
+  it means we have not yet cross-checked our seed route against real data.
+- **Dose is absent from DeepRNAi entirely**, so no dose-conditioned claim can be made
+  from it. The config refuses to assert one. §5 calls off-target burden steeply
+  dose-dependent, so say this in any deliverable built on DeepRNAi alone.
+- **`exclude_pathway_genes` is empty.** §5.1 excludes the intended target "and its
+  immediate pathway"; only the target half is applied. Needs a pathway gene set.
 - **siDirect 21.5 °C threshold not re-derived.** It came from Freier 1986 parameters;
   we compute Tm with Xia 1998, a different scale. Ranking is unaffected; the binary
   verdict carries the caveat into every report until refitted.
@@ -182,39 +221,57 @@ All in `third_party/LICENCES.md` with reasoning. Summary of the binding ones:
 
 ## 7. THE NEXT STEP
 
-**Phase 3 — label construction (§5).** Four strategies behind one interface:
+**Phase 3.5 — RefSeq reference data (§3.1), so the baselines can be scored on measured
+knockdown.** This was the *point* of ingesting DeepRNAi and it is the one thing Phase 3
+could not finish.
 
-1. **DE-count** — transcripts down beyond FC + FDR, excluding intended target/pathway.
-2. **Seed-enrichment (preferred)** — are seed-complement-bearing transcripts enriched
-   among the downregulated? Integrate **SeedMatchR**, do not reimplement.
-3. **Binary clean/promiscuous** — thresholded, for presentation.
-4. **Transcript-level** — highest resolution, **highest risk of self-deception**.
+### Why, with the arithmetic
 
-Plus, as **first-class config, not preprocessing**: expression filtering, detection-power
-correction, and dose/cell-system as **covariates — never averaged away**. Combining true
-replicates within one condition is a *separate* operation; keep the two distinct in code.
+DeepRNAi's readouts are **NCBI RefSeq v110** accessions; our reference is GENCODE v50.
+Mapping between them was investigated and **rejected on the numbers**:
 
-**Acceptance:** switching label strategy is a one-line config change, and a sensitivity
-report shows how conclusions move across all four.
+| route | readouts resolved | of 9,189 |
+|---|---|---|
+| `gencode.v50.metadata.RefSeq`, version-stripped | 8,474 | 92.2% |
+| …of those, with a **byte-identical 3' UTR** | **7,487** | **81.5%** |
+| RefSeq release 110 directly | **9,189** | **100%** (9,181 with a non-empty 3' UTR) |
 
-### Concrete immediate actions
+Mapping substitutes a different 3' UTR for roughly one readout in five while the label
+stays attached — 215 mapped pairs share under half their 7-mer seed sites. The 703 `XM_`
+accessions are structurally unmappable: GENCODE never cross-references Gnomon models.
+Gene-symbol mapping is not a mapping — 9,087 symbols resolve to 260,810 candidate
+transcripts, mean 28.7 each.
 
-1. **Bootstrap the pod env** — in progress at the time of writing. Create
-   `/workspace/siRNA/env` via the existing `/workspace/miniforge3/bin/conda`, with
-   `python=3.11 r-base bowtie2 samtools`. **Do not install ViennaRNA** (see §5).
-2. **Install SeedMatchR** (MIT, GitHub `tacazares/SeedMatchR`) into that env.
-3. **Ingest DeepRNAi** (CC BY 4.0) — the only licence-clean real labelled dataset
-   identified. 240 siRNAs comfortably exceeds the 41 the power check demands. **This is
-   the first chance to score the baselines on measured knockdown.**
-4. Build `src/sirna_ot/labels/` with the four strategies behind one interface.
+### What to do
 
-### ⚠ Chemistry is a data-integrity issue, not just a feature
-A single GNA nucleotide at **position 7 of the antisense strand** mitigated off-target
-effects with potency maintained (Egli, Schlegel & Manoharan, *RNA* 29(4):402–414, 2023).
-**Two rows with an identical 21-mer can legitimately carry opposite labels.** Make
-chemistry a first-class key on the compound record from the start, and make the loader
-**fail loudly** when two records share a sequence, differ in outcome, and record no
-chemistry.
+1. Add `source: "refseq"` to `SpeciesRef` and a third producer in `refdata/extract.py`.
+   Pinned base URL, md5-verified, nothing resolving to "latest":
+   `https://ftp.ncbi.nlm.nih.gov/genomes/all/annotation_releases/9606/110/GCF_000001405.40_GRCh38.p14/`
+   - `GCF_000001405.40_GRCh38.p14_rna.fna.gz` (133 MB) — sequences.
+   - `GCF_000001405.40_GRCh38.p14_rna.gbff.gz` (468 MB) — **prefer this** for UTR spans:
+     its `CDS 71..4495` is already in *transcript* coordinates, a substring operation.
+     The 57 MB `_genomic.gff.gz` also works but disagrees with the FASTA length for 118
+     transcripts (indels/poly-A relative to GRCh38), and 19 readouts sit off the primary
+     `NC_` chromosomes.
+   - Terms: NCBI places no restrictions on use or redistribution. Record it in
+     `third_party/LICENCES.md` under reference data.
+   - Keep GENCODE v50 as the production reference; RefSeq 110 is **dataset-scoped**, used
+     for scoring against DeepRNAi.
+2. Run the seed route + near-match over the 9,189 readout transcripts for the 227 guides.
+3. Score siDirect, POTS and the batch-only control against the Phase-3 labels through the
+   §6.3 harness. **Use `strategy: seed_enrichment`** — §1 above says why DE-count would
+   measure the wrong thing. Report both, since the harness is built for exactly this.
+4. Then swap `SuppliedSeedAnnotator` for `InternalSeedAnnotator` and `SeedMatchRAnnotator`
+   and compare the three. The DeepRNAi numbers in `docs/phase3_labels.md` currently rest
+   on the dataset's **own** seed annotation, which the report labels as third-party.
+
+### Splits, when you get there
+
+DeepRNAi's published train/test split **is target-disjoint** (train: EIF1AX, INHBE, NCL,
+SULT1A4, TRUB1; test: APOC1, EDEM2, SLC29A1, ZHX2), so it already meets the §6.3 headline
+discipline, and its **76 held-out compounds clear the 41** the power check demands. But
+`project_id` is a declared proxy for a programme and there are only **9** of them behind
+240 compounds, so project-disjoint *k*-folds are coarse. Prefer the published split.
 
 ---
 

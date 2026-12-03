@@ -7,7 +7,7 @@ Hybridisation-dependent siRNA off-target prediction.
 | Level | Question | Status |
 |---|---|---|
 | 1 | Could the guide bind an unintended transcript? | **Phase 1 — built.** Deterministic. No ML. |
-| 2 | Of those candidates, which transcripts measurably fall? | **Phase 2 — baselines built.** No labels yet. |
+| 2 | Of those candidates, which transcripts measurably fall? | **Phase 3 — labels built.** Baselines not yet scored against them. |
 | 3 | Does that silencing change a pathway or phenotype? | Out of scope. |
 
 Level 1 over-produces by design. The commercial value is in **cutting the candidate
@@ -17,8 +17,30 @@ in this repo does it yet.
 ## Status
 
 Reference acquisition + pinning, the enumeration engine, the three baselines every later
-model is measured against, and the validation harness that will judge them. **No labels,
-no features, no models** — labels are the next and hardest step.
+model is measured against, the validation harness that will judge them, and **Level-2
+labels**. No features, no models yet.
+
+### Phase 3: the label strategy changes the answer
+
+Four label strategies behind one interface, switched by one line of config, with a
+sensitivity report showing how far conclusions move between them. On DeepRNAi (240
+siRNAs, 1,844,382 measured rows) they move a long way: DE-count and seed-enrichment rank
+the same compounds at Spearman **ρ = −0.145** and share **0 of 20** shortlisted
+compounds.
+
+That is not noise. SIDP492 silences **2,031** transcripts with a seed odds ratio of 1.17
+— cytotoxicity, not hybridisation. SIDP1173 silences **66** with an odds ratio of **24**.
+Since every feature this pipeline computes is a hybridisation feature, a DE-count label
+would ask the model to predict something it cannot see. See
+**[docs/phase3_labels.md](docs/phase3_labels.md)**.
+
+**Chemistry is a compound identity key, not a feature.** A single GNA nucleotide at
+antisense position 7 can abolish off-target effects while potency is maintained (Egli,
+Schlegel & Manoharan, *RNA* 29(4):402–414, 2023), so two records with one 21-mer can
+carry opposite labels. DeepRNAi has 240 siRNA ids on 227 sequences, and one pair sharing
+a 23-mer, cell line and format differs only in chemistry: 74 transcripts silenced versus
+**zero**. The loader keys identity on (sequence, chemistry, format) and **refuses to
+load** a dataset where same-sequence records disagree with no chemistry recorded.
 
 The harness is built *before* the first model, deliberately (§6.3). It refuses to emit a
 headline metric without a confidence interval and a stated split type, and its power
@@ -132,6 +154,9 @@ Follows the build prompt's layout. Three modules were added that it did not name
 | `canonical.py` | Byte-identical output is a property of *how* files are written; centralised so no module can quietly break it. |
 | `nucleic.py` | Sequence primitives. Named to avoid collision with the Phase-4 `features/sequence.py`. |
 | `refdata/extract.py`, `enumerate/run.py` | 3' UTR extraction and orchestration. Keeps `seed.py` and `align.py` free of I/O and config so they stay directly unit-testable. |
+| `labels/records.py`, `labels/dataset.py` | §5 names `de.py`, `seed_enrichment.py` and `assemble.py` but no type for what a compound and a measurement *are*. Identity (sequence + chemistry + format) and the load-time refusals need one place, or every strategy re-decides them. |
+| `labels/sensitivity.py` | §5's acceptance criterion asks for a sensitivity report; this is it. |
+| `labels/deeprnai.py`, `labels/seedmatchr.R` | Dataset and tool adapters, kept at the edge so §7's rule holds — either can be swapped without touching the strategies. |
 
 ## Known gaps
 
@@ -139,15 +164,19 @@ Follows the build prompt's layout. Three modules were added that it did not name
   explicit `UTR3:` spans; Ensembl cDNA FASTA does not, so rat and cynomolgus need GTF
   parsing. Raises `NotImplementedError` with that explanation rather than returning an
   empty result. The near-match route works for all four species today.
-- **No labels yet.** The Phase-2 baselines are validated against published
-  *predictions* and exercised end-to-end on synthetic held-out sets. Nothing has been
-  compared against measured knockdown, because §5 has not run.
+- **The baselines have not been scored against the new labels.** DeepRNAi's readouts
+  are NCBI RefSeq v110 accessions and our reference is GENCODE v50. Mapping between them
+  was measured and rejected: only **81.5%** of readouts would be scored against a
+  byte-identical 3' UTR, and 703 `XM_` accessions are unmappable in principle. The fix
+  is to fetch RefSeq release 110 directly, where all 9,189 resolve. Not done.
+- **The DeepRNAi seed annotation used in the report is the dataset's own**, labelled as
+  third-party in the artefact. Our seed route agrees with SeedMatchR on all four
+  canonical site classes (asserted in tests), but has not been run against this data.
 - **The siDirect 21.5 °C threshold has not been re-derived.** It comes from Freier 1986
   parameters; we compute Tm with Xia 1998, a different scale. Ranking is unaffected; the
   binary verdict carries the caveat into every report until it is refitted.
 - **POTS percentile conversion is missing.** Ranking works on the raw score; the
   human-readable percentile needs the seed route over all 16,384 7-mers (~41 CPU-hours).
-- **R is not installed** on the current build machine; SeedMatchR (Phase 3) will need it.
 - **`third_party/LICENCES.md` has two open questions** needing human sign-off: the
   bowtie2 GPL process-boundary rationale, and ViennaRNA's commercial terms.
 

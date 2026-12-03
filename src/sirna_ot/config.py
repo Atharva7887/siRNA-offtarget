@@ -268,6 +268,116 @@ class BaselinesConfig(_Base):
         return self
 
 
+class DeThresholdsConfig(_Base):
+    """§5. What counts as "down". Never a constant at a call site."""
+
+    log2fc: float = 0.5
+    padj: float = 0.05
+    direction: Literal["down", "up", "either"] = "down"
+
+    @model_validator(mode="after")
+    def _ranges(self) -> "DeThresholdsConfig":
+        if self.log2fc < 0:
+            raise ValueError(
+                "labels.thresholds.log2fc is a magnitude and must be non-negative; "
+                "direction is set by `direction`, not by the threshold's sign"
+            )
+        if not 0.0 < self.padj <= 1.0:
+            raise ValueError("labels.thresholds.padj must be in (0, 1]")
+        return self
+
+
+class ExpressionFilterConfig(_Base):
+    """§5. A transcript that cannot be observed to fall leaves the denominator too."""
+
+    min_baseline: float = 0.0
+    shared_across_conditions: bool = False
+
+    @model_validator(mode="after")
+    def _non_negative(self) -> "ExpressionFilterConfig":
+        if self.min_baseline < 0:
+            raise ValueError("labels.expression_filter.min_baseline must be >= 0")
+        return self
+
+
+class LabelsConfig(_Base):
+    """§5 -- Phase 3. The acceptance criterion is that `strategy` is the whole switch."""
+
+    strategy: Literal["de_count", "seed_enrichment", "binary", "transcript_level"] = (
+        "seed_enrichment"
+    )
+    thresholds: DeThresholdsConfig = Field(default_factory=DeThresholdsConfig)
+    expression_filter: ExpressionFilterConfig = Field(
+        default_factory=ExpressionFilterConfig
+    )
+    detection_power_correction: bool = True
+    n_expression_strata: int = 10
+    combine_replicates: bool = True
+    replicate_statistic: Literal["median", "mean"] = "median"
+    #: No "average" member, on purpose: averaging a compound across doses or cell
+    #: systems is anti-pattern §10. A config that cannot express it cannot request it.
+    condition_policy: Literal["stratify", "restrict"] = "stratify"
+    restrict_cell_systems: list[str] | None = None
+    restrict_dose_band: list[float] | None = None
+    condition_on_dose: bool = False
+    exclude_on_target: bool = True
+    exclude_pathway_genes: list[str] = Field(default_factory=list)
+    binary_source: Literal["de_count", "seed_enrichment"] = "de_count"
+    binary_threshold: float = 50.0
+
+    @model_validator(mode="after")
+    def _coherent(self) -> "LabelsConfig":
+        if self.n_expression_strata < 1:
+            raise ValueError("labels.n_expression_strata must be at least 1")
+        if self.condition_policy == "restrict" and not (
+            self.restrict_cell_systems or self.restrict_dose_band
+        ):
+            raise ValueError(
+                "labels.condition_policy is 'restrict' but neither "
+                "restrict_cell_systems nor restrict_dose_band is set; restricting to "
+                "nothing is a no-op dressed as a decision"
+            )
+        if self.restrict_dose_band is not None and len(self.restrict_dose_band) != 2:
+            raise ValueError("labels.restrict_dose_band must be [low, high]")
+        return self
+
+    def to_label_config(self):
+        """Build the runtime `LabelConfig`. Imported lazily to keep config.py light."""
+        from sirna_ot.labels.assemble import LabelConfig
+        from sirna_ot.labels.de import DeThresholds, ExpressionFilter
+
+        return LabelConfig(
+            strategy=self.strategy,
+            thresholds=DeThresholds(
+                log2fc=self.thresholds.log2fc,
+                padj=self.thresholds.padj,
+                direction=self.thresholds.direction,
+            ),
+            expression_filter=ExpressionFilter(
+                min_baseline=self.expression_filter.min_baseline,
+                shared_across_conditions=self.expression_filter.shared_across_conditions,
+            ),
+            detection_power_correction=self.detection_power_correction,
+            n_expression_strata=self.n_expression_strata,
+            combine_replicates=self.combine_replicates,
+            replicate_statistic=self.replicate_statistic,
+            condition_policy=self.condition_policy,
+            restrict_cell_systems=(
+                tuple(self.restrict_cell_systems) if self.restrict_cell_systems else None
+            ),
+            restrict_dose_band=(
+                (self.restrict_dose_band[0], self.restrict_dose_band[1])
+                if self.restrict_dose_band
+                else None
+            ),
+            condition_on_dose=self.condition_on_dose,
+            exclude_on_target=self.exclude_on_target,
+            exclude_pathway_genes=tuple(self.exclude_pathway_genes),
+            binary_source=self.binary_source,
+            binary_threshold=self.binary_threshold,
+        )
+
+
 class OutputConfig(_Base):
     candidate_table_columns: list[str]
 
@@ -299,6 +409,7 @@ class Config(_Base):
     refdata: RefdataConfig
     enumeration: EnumerationConfig = Field(default_factory=EnumerationConfig)
     baselines: BaselinesConfig = Field(default_factory=BaselinesConfig)
+    labels: LabelsConfig = Field(default_factory=LabelsConfig)
     output: OutputConfig
     storage: StorageConfig = Field(default_factory=StorageConfig)
 

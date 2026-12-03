@@ -5,6 +5,7 @@
     sirna-ot verify   --species human    re-hash cached files against the manifest
     sirna-ot extract  --species human    derive 3' UTRs + gene map
     sirna-ot enumerate --species human --guide ACGU... --query-id CMP-001
+    sirna-ot labels   --dataset deeprnai  build Level-2 labels + sensitivity report
 """
 
 from __future__ import annotations
@@ -192,6 +193,53 @@ def cmd_enumerate(args, config) -> int:
     return 0
 
 
+def cmd_labels(args, config) -> int:
+    """Phase 3 (§5). Build labels and emit the sensitivity report.
+
+    The report is the acceptance artefact: it shows how far conclusions move across all
+    four strategies, so the strategy choice is visible as a choice rather than buried.
+    """
+    import json
+
+    from sirna_ot.canonical import canonical_json, write_text_atomic
+    from sirna_ot.labels import SuppliedSeedAnnotator, run_sensitivity
+    from sirna_ot.labels.deeprnai import load as load_deeprnai
+
+    if args.dataset != "deeprnai":
+        raise SystemExit(f"unknown dataset {args.dataset!r}")
+
+    started = time.time()
+    print(f"loading {args.dataset} from {args.path} (split={args.split}) ...")
+    dataset, supplied = load_deeprnai(args.path, split=args.split)
+    print(
+        f"  {len(dataset.records)} compounds, {len(dataset.measurements):,} "
+        f"measurements, {len(dataset.conditions())} condition(s) "
+        f"[{time.time() - started:.1f}s]"
+    )
+    for note in dataset.integrity.notes:
+        print(f"  note: {note}")
+
+    label_config = config.labels.to_label_config()
+    # The supplied annotation is the dataset's own: its provenance travels into the
+    # report, which is why it is passed explicitly rather than defaulted to.
+    annotator = SuppliedSeedAnnotator(table=supplied)
+
+    print(f"\nrunning all four strategies (configured: {label_config.strategy}) ...")
+    report = run_sensitivity(dataset, label_config, annotator=annotator)
+    print()
+    print(report.render())
+
+    if args.report:
+        path = Path(args.report)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # Canonical JSON: sorted keys, one float format, LF -- so the same input
+        # regenerates a byte-identical report (principle 4).
+        write_text_atomic(path, canonical_json(report.to_dict()))
+        print(f"\nwrote {path}")
+    print(f"elapsed: {time.time() - started:.1f}s")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="sirna-ot", description=__doc__)
     parser.add_argument("--mode", default="public", help="config mode (default: public)")
@@ -223,6 +271,22 @@ def build_parser() -> argparse.ArgumentParser:
     enum.add_argument("--routes", default="seed,near_match")
     enum.add_argument("--output-dir", default=None)
     enum.set_defaults(func=cmd_enumerate)
+
+    labels = sub.add_parser(
+        "labels", help="build Level-2 labels and emit the §5 sensitivity report"
+    )
+    labels.add_argument("--dataset", default="deeprnai")
+    labels.add_argument(
+        "--path",
+        default="data/raw/deeprnai/deeprnai_dataset.csv.gz",
+        help="path to the dataset file",
+    )
+    labels.add_argument(
+        "--split", default="all", choices=["all", "train", "test"],
+        help="DeepRNAi's own predefined split (it is target-disjoint)",
+    )
+    labels.add_argument("--report", default=None, help="write the report JSON here")
+    labels.set_defaults(func=cmd_labels)
 
     return parser
 
