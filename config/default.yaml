@@ -24,7 +24,10 @@ refdata:
   # roughly a 5x speed-up; kept modest to stay a polite client. 1 = serial stream.
   # Parts are reassembled in index order and the whole file is checksummed, so the
   # result is byte-identical to a serial download.
-  download_connections: 6
+  # Reduced from 6: EBI reset a connection mid-transfer under 6-way load. Chunks now
+  # retry with backoff and resume across runs, so robustness no longer depends on
+  # getting this number right -- but being a polite client still does.
+  download_connections: 4
   species:
     human:
       source: gencode

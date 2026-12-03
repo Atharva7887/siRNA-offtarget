@@ -76,7 +76,7 @@ class RefdataConfig(_Base):
     # EBI throttles per connection rather than per client, so a few parallel byte
     # ranges are several times faster than one stream. Kept modest to stay a polite
     # client. Set to 1 to force a single serial stream.
-    download_connections: int = 6
+    download_connections: int = 4
     species: dict[str, SpeciesRef]
 
     @model_validator(mode="after")

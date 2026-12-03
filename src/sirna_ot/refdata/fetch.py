@@ -12,7 +12,9 @@ from __future__ import annotations
 import gzip
 import hashlib
 import os
+import shutil
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Callable, Iterable
@@ -30,6 +32,10 @@ USER_AGENT = "sirna-ot/0.1 (reference fetcher)"
 #: Byte-range size for parallel downloads. Small enough that a slow connection cannot
 #: strand the whole transfer behind it; large enough that per-request overhead is noise.
 CHUNK_SIZE = 4 << 20
+
+#: Per-chunk retry attempts. A public mirror closes connections occasionally; without
+#: retries a single reset discards an entire multi-hundred-MiB transfer.
+MAX_ATTEMPTS = 6
 
 ProgressFn = Callable[[str, int, int | None], None]
 
@@ -61,24 +67,68 @@ def _probe(url: str) -> tuple[int | None, bool]:
     return length, accepts
 
 
-def _fetch_range(url: str, start: int, end: int, path: Path) -> int:
-    """Download one byte range to its own part file. Returns bytes written."""
-    written = 0
-    headers = {"User-Agent": USER_AGENT, "Range": f"bytes={start}-{end}"}
-    with open(path, "wb") as handle:
-        with httpx.stream(
-            "GET", url, headers=headers, follow_redirects=True, timeout=300.0
-        ) as response:
-            response.raise_for_status()
-            if response.status_code != 206:
-                raise ReferenceFetchError(
-                    f"server ignored the Range request for {url} "
-                    f"(status {response.status_code}); refusing to assemble a partial file"
+def _fetch_range(
+    url: str,
+    start: int,
+    end: int,
+    path: Path,
+    *,
+    attempts: int = MAX_ATTEMPTS,
+) -> int:
+    """Download one byte range to its own part file, with retries.
+
+    Resume: if the part file already holds exactly the expected number of bytes it is
+    accepted as-is and no request is made. This is what makes an interrupted transfer
+    cheap to restart -- only the chunks that did not finish are refetched.
+
+    Retries matter more than speed here. A public mirror will close a connection
+    occasionally, and without this a single reset discards the whole multi-hundred-MiB
+    transfer. Retrying one 4 MiB chunk costs seconds.
+    """
+    expected = end - start + 1
+    if path.exists() and path.stat().st_size == expected:
+        return 0  # already have it; not counted as newly transferred
+
+    last_error: Exception | None = None
+    for attempt in range(attempts):
+        if attempt:
+            # Exponential backoff, capped. Gives a rate-limiting server room to recover.
+            time.sleep(min(2.0 ** attempt, 30.0))
+        written = 0
+        try:
+            headers = {"User-Agent": USER_AGENT, "Range": f"bytes={start}-{end}"}
+            with open(path, "wb") as handle:
+                with httpx.stream(
+                    "GET", url, headers=headers, follow_redirects=True, timeout=120.0
+                ) as response:
+                    if response.status_code in (429, 503):
+                        retry_after = response.headers.get("retry-after")
+                        delay = float(retry_after) if (retry_after or "").isdigit() else 15.0
+                        time.sleep(min(delay, 60.0))
+                        raise httpx.HTTPError(f"server busy ({response.status_code})")
+                    response.raise_for_status()
+                    if response.status_code != 206:
+                        raise ReferenceFetchError(
+                            f"server ignored the Range request for {url} "
+                            f"(status {response.status_code}); refusing to assemble "
+                            "a partial file"
+                        )
+                    for chunk in response.iter_bytes(chunk_size=1 << 20):
+                        handle.write(chunk)
+                        written += len(chunk)
+            if written != expected:
+                raise httpx.HTTPError(
+                    f"short read: got {written} bytes, expected {expected}"
                 )
-            for chunk in response.iter_bytes(chunk_size=1 << 20):
-                handle.write(chunk)
-                written += len(chunk)
-    return written
+            return written
+        except (httpx.HTTPError, OSError) as exc:
+            last_error = exc
+            continue
+
+    raise ReferenceFetchError(
+        f"failed to fetch bytes {start}-{end} of {url} after {attempts} attempts: "
+        f"{last_error}"
+    )
 
 
 def _download_parallel(
@@ -114,10 +164,28 @@ def _download_parallel(
         index += 1
         start = end + 1
 
-    scratch = Path(tempfile.mkdtemp(dir=str(destination.parent), prefix=".parts-"))
+    # Deterministic, NOT a temp dir: a restart must find the chunks the previous run
+    # already completed. This is the difference between resuming a 300 MiB download
+    # and starting it again.
+    scratch = destination.parent / f".parts-{destination.name}"
+    scratch.mkdir(parents=True, exist_ok=True)
     try:
         parts = {index: scratch / f"part-{index:04d}" for index, _, _ in jobs}
-        done = 0
+        resumed = sum(
+            1
+            for index, start, end in jobs
+            if parts[index].exists() and parts[index].stat().st_size == end - start + 1
+        )
+        if resumed:
+            print(
+                f"  resuming {destination.name}: {resumed}/{len(jobs)} chunks already on disk",
+                flush=True,
+            )
+        done = sum(
+            (end - start + 1)
+            for index, start, end in jobs
+            if parts[index].exists() and parts[index].stat().st_size == end - start + 1
+        )
         with ThreadPoolExecutor(max_workers=connections) as pool:
             futures = [
                 pool.submit(_fetch_range, url, start, end, parts[index])
@@ -149,11 +217,16 @@ def _download_parallel(
         except BaseException:
             Path(tmp_name).unlink(missing_ok=True)
             raise
+        # Only now are the parts redundant. On any failure above they are deliberately
+        # left in place so the next run resumes rather than restarting.
+        shutil.rmtree(scratch, ignore_errors=True)
         return digest.hexdigest(), size
-    finally:
-        import shutil as _shutil
-
-        _shutil.rmtree(scratch, ignore_errors=True)
+    except BaseException:
+        print(
+            f"  {destination.name}: keeping {scratch.name} for resume on next run",
+            flush=True,
+        )
+        raise
 
 
 def _download(url: str, destination: Path, progress: ProgressFn | None = None) -> tuple[str, int]:
@@ -222,6 +295,43 @@ def fetch_species(
         )
         if reuse:
             continue
+
+        # Adopt a file that is already on disk but absent from the manifest -- e.g.
+        # fetched out of band with a download manager, or copied from a colleague.
+        # We hash it ourselves and record it, so provenance is preserved and the
+        # pipeline stays reproducible without anyone re-downloading hundreds of MiB.
+        # The size is checked against the server first, so a truncated file is not
+        # silently adopted.
+        if local.exists() and not force and not manifest.has(key, ref_file.role):
+            advertised, _ = _probe(ref_file.url)
+            actual_size = local.stat().st_size
+            if advertised is not None and actual_size == advertised:
+                manifest = manifest.with_entry(
+                    ManifestEntry(
+                        species=key,
+                        source=ref.source,
+                        release=ref.release,
+                        assembly=ref.assembly,
+                        role=ref_file.role,
+                        filename=ref_file.filename,
+                        url=ref_file.url,
+                        sha256=sha256_file(local),
+                        size_bytes=actual_size,
+                        retrieved_utc=utc_now_iso(),
+                    )
+                )
+                print(
+                    f"  adopted existing {ref_file.filename} "
+                    f"({actual_size / 1048576:.1f} MiB), hashed into the manifest",
+                    flush=True,
+                )
+                continue
+            if advertised is not None:
+                print(
+                    f"  ignoring {ref_file.filename}: {actual_size} bytes on disk but "
+                    f"the server advertises {advertised}; re-downloading",
+                    flush=True,
+                )
 
         connections = max(1, int(config.refdata.download_connections))
         checksum = size = None
