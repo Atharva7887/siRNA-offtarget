@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import argparse
+from typing import Any
 import sys
 import time
 from pathlib import Path
@@ -253,6 +254,10 @@ def cmd_score(args, config) -> int:
     from sirna_ot.labels.benchmark import score_baselines
     from sirna_ot.labels.deeprnai import load as load_deeprnai
     from sirna_ot.refdata.fetch import species_cache_dir
+    from sirna_ot.refdata.sources import file_by_role
+
+    def resolve_role_filename(species_ref, role: str) -> str:
+        return file_by_role(species_ref, role).filename
 
     if args.dataset != "deeprnai":
         raise SystemExit(f"unknown dataset {args.dataset!r}")
@@ -296,6 +301,65 @@ def cmd_score(args, config) -> int:
         for transcript_id, tally in per_transcript.items()
     }
 
+    mismatch_positions = None
+    near_match_counts = None
+    if args.with_near_match:
+        from sirna_ot.enumerate.align import near_match_search
+        from sirna_ot.enumerate.readout_sites import write_transcript_subset
+        from sirna_ot.enumerate.sites import Query
+
+        print()
+        print("running the near-match route (§3.3, bowtie2 --nofw, exhaustive) ...")
+        t_nm = time.time()
+        rna_fasta = (
+            species_cache_dir(Path(config.paths.cache_dir), key, ref)
+            / resolve_role_filename(ref, "transcripts")
+        )
+        nm_dir = Path(config.paths.data_dir) / "work" / "nearmatch_readouts"
+        subset = nm_dir / "readout_transcripts.fa"
+        nm_dir.mkdir(parents=True, exist_ok=True)
+        if not subset.exists():
+            write_transcript_subset(rna_fasta, transcripts, subset)
+        candidates = near_match_search(
+            config,
+            key,
+            [Query(query_id=g, guide=g) for g in guides],
+            subset,
+            nm_dir,
+            index_prefix="readouts",
+        )
+        # Keep the BEST (fewest-mismatch) site per pair: siDirect's specificity window
+        # asks whether a near-perfect match exists, and the closest one is the binding
+        # constraint. Positions are already in guide 5'->3' coordinates (align.py
+        # re-maps them), so they can be handed over unchanged.
+        best: dict[tuple[str, str], Any] = {}
+        counts: dict[tuple[str, str], dict[str, int]] = {}
+        for candidate in candidates:
+            pair = (candidate.query_id, candidate.transcript_id)
+            counts.setdefault(pair, {})
+            counts[pair][candidate.assessed_strand] = (
+                counts[pair].get(candidate.assessed_strand, 0) + 1
+            )
+            if candidate.assessed_strand != "guide":
+                continue
+            # `guide_position` is 1-based in guide 5'->3' coordinates, not alignment
+            # coordinates -- align.py re-maps reverse-strand hits precisely so that
+            # siDirect's specificity window (positions 2..20) means the same thing on
+            # every transcript. Using an alignment-space position here would mirror
+            # the window and silently score the wrong end of the guide.
+            positions = tuple(sorted(m.guide_position for m in candidate.mismatches))
+            previous = best.get(pair)
+            if previous is None or len(positions) < len(previous):
+                best[pair] = positions
+        mismatch_positions = best
+        near_match_counts = counts
+        print(
+            f"  {len(candidates):,} near-match site(s) over "
+            f"{len({c.transcript_id for c in candidates}):,} transcript(s); "
+            f"{len(best):,} pair(s) carry guide-strand geometry "
+            f"[{time.time() - t_nm:.1f}s]"
+        )
+
     label_config = config.labels.to_label_config()
     if args.label_strategy:
         from dataclasses import replace as _replace
@@ -316,6 +380,8 @@ def cmd_score(args, config) -> int:
         label_set,
         site_counts,
         config,
+        near_match_counts=near_match_counts,
+        mismatch_positions=mismatch_positions,
         threshold=args.threshold,
         split_types=split_types,
         n_folds=args.folds,
@@ -409,6 +475,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     score.add_argument("--folds", type=int, default=5)
     score.add_argument("--resamples", type=int, default=400)
+    score.add_argument(
+        "--with-near-match", action="store_true",
+        help="also run the near-match route, supplying mismatch geometry so the "
+             "siDirect specificity rule is not degenerate",
+    )
     score.add_argument("--report", default=None)
     score.set_defaults(func=cmd_score)
 

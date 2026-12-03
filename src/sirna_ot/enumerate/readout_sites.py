@@ -58,6 +58,62 @@ def load_utr_fasta(path: str | Path) -> dict[str, str]:
     return utrs
 
 
+def write_transcript_subset(
+    source_fasta: str | Path,
+    transcripts: Iterable[str],
+    destination: str | Path,
+) -> dict[str, Any]:
+    """Write the **full** sequences of a named transcript subset to a plain FASTA.
+
+    The near-match route (§3.3) searches whole transcripts, not 3' UTRs, so it needs the
+    transcript FASTA rather than the derived UTR file. Building a small index over only
+    the transcripts a dataset measured is both far cheaper than indexing 177,816 records
+    and more honest: a hit on a transcript whose expression was never reported cannot be
+    confirmed or refuted, so including it would only pad the candidate list.
+
+    Headers are written as the bare accession. `align.parse_reference_name` reads a
+    name without pipes as a transcript id with no gene identifiers, which is correct
+    here -- RefSeq's description line is free text and mining a gene symbol out of it
+    would be guessing (see `refdata/extract.parse_refseq_header`).
+    """
+    from sirna_ot.refdata.fetch import open_maybe_gzip
+
+    wanted = set(transcripts)
+    if not wanted:
+        raise ReadoutSiteError("no transcripts requested")
+    destination = Path(destination)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+
+    written: set[str] = set()
+    with open_maybe_gzip(Path(source_fasta)) as handle, open(
+        destination, "w", encoding="utf-8", newline="\n"
+    ) as out:
+        keep = False
+        for line in handle:
+            if line.startswith(">"):
+                accession = line[1:].split(None, 1)[0].strip()
+                keep = accession in wanted and accession not in written
+                if keep:
+                    written.add(accession)
+                    out.write(f">{accession}\n")
+            elif keep:
+                out.write(line.strip().upper() + "\n")
+
+    missing = sorted(wanted - written)
+    if missing:
+        raise ReadoutSiteError(
+            f"{len(missing)} requested transcript(s) are absent from {source_fasta}, "
+            f"e.g. {missing[:5]}. Searching a subset that silently excludes them would "
+            "score those transcripts as having no near-match site."
+        )
+    return {
+        "source": str(source_fasta),
+        "destination": str(destination),
+        "transcripts_requested": len(wanted),
+        "transcripts_written": len(written),
+    }
+
+
 @dataclass(frozen=True)
 class ReadoutSites:
     """Seed sites for a set of guides over a set of transcripts.

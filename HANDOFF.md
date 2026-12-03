@@ -2,18 +2,30 @@
 
 Continuity file for picking up this project in a new session. Updated **2026-12-03**.
 
-> **If you are a fresh session:** read this file, then `README.md`, then
-> `docs/phase1_results.md`, `docs/phase2_baselines.md`, `docs/validation_harness.md`.
-> Do not re-derive decisions already recorded in `third_party/LICENCES.md`.
+> **If you are a fresh session:** read this file, then `README.md`, then — in order of
+> usefulness — `docs/recall_ceiling.md` (the most decision-relevant result in the
+> project), `docs/phase3_5_refseq_scoring.md`, `docs/phase3_labels.md`,
+> `docs/validation_harness.md`, `docs/phase1_results.md`, `docs/phase2_baselines.md`.
+> Do not re-derive decisions recorded in `third_party/LICENCES.md` — but **do** read
+> §5.1 below, which changes how that register applies during the research phase.
+
+> **Running tests from a git worktree needs `PYTHONPATH`.** The venv's editable install
+> points at the main checkout, so a worktree otherwise silently tests the wrong source:
+> ```bash
+> PYTHONPATH=<worktree>/src C:/IndiskaAI/siRNA/sirna-offtarget/.venv/Scripts/python -m pytest -q -m "not docker"
+> ```
 
 ## ⏳ IN FLIGHT
 
-**Nothing.** The pod conda env finished and SeedMatchR 2.0.0 is installed into it.
-The working tree is clean and the suite is green.
+**Nothing.** Working tree committed, suite green (343 pass / 4 skip), `main` and the
+work branch pushed to the public GitHub remote.
 
-> **The pod should be STOPPED.** Phase 3 runs entirely on the laptop. `/workspace` is a
-> persistent network volume, so `/workspace/siRNA/env` (python 3.11.18, R 4.5.3,
-> bowtie2 2.5.5, SeedMatchR 2.0.0) survives a stop. Endpoints rotate on restart.
+> **The pod is STOPPED and should stay stopped.** Everything in Phases 3-3.6 ran on the
+> laptop, and Docker 29.6.2 is available locally for the pinned bowtie2 container.
+> `/workspace` is a persistent network volume, so `/workspace/siRNA/env` (python
+> 3.11.18, R 4.5.3, bowtie2 2.5.5, SeedMatchR 2.0.0) survives a stop. The only thing
+> wanting the pod is running SeedMatchR at scale as a third seed-annotation
+> cross-check - optional. **Endpoint rotates on restart; ask the user for it.**
 
 ---
 
@@ -29,7 +41,7 @@ Build spec: `C:\Users\INDISKAAI_LAPTOP_3\Downloads\BUILD_PROMPT_sirna_offtarget.
 | Level | Question | Status |
 |---|---|---|
 | L1 | Could the guide bind an unintended transcript? | Built. Deterministic, **not ML**. |
-| L2 | Which transcripts measurably fall? | **This is what we predict. Not built — no labels.** |
+| L2 | Which transcripts measurably fall? | **What we predict.** Labels built (Phase 3); baselines scored on real knockdown (Phase 3.5). No model yet. |
 | L3 | Does that change a pathway/phenotype? | Out of scope. |
 
 ### Five non-negotiable principles
@@ -46,23 +58,29 @@ Build spec: `C:\Users\INDISKAAI_LAPTOP_3\Downloads\BUILD_PROMPT_sirna_offtarget.
 
 | What | Where |
 |---|---|
-| **This repo** | `C:\IndiskaAI\siRNA\sirna-offtarget` (git, branch `master`) |
+| **This repo** | `C:\IndiskaAI\siRNA\sirna-offtarget` |
+| Active branch | `claude/sirna-phase3-labels-e85114`, worktree at `.claude/worktrees/sirna-phase3-labels-e85114` |
+| **GitHub remote** | `https://github.com/Atharva7887/siRNA-offtarget` — **PUBLIC**. `main` and the work branch are pushed. Nothing secret may be committed. |
 | Legacy Java siSPOTR repo | `C:\IndiskaAI\siRNA\sispotr-project` — **reference only**, GPL |
 | Local venv | `.venv` — **Python 3.11.15**. Do not delete. |
 | Reference data cache | `data/cache/refdata/human/gencode-50/` (~900 MiB, re-downloadable) |
 | RefSeq cache (dataset-scoped) | `data/cache/refdata/human_refseq/refseq-110/` (~574 MiB, md5-verified) |
 | DeepRNAi dataset | `data/raw/deeprnai/` (68 MiB, CC BY 4.0) |
 | bowtie2 index | `data/work/human/transcripts.*.bt2l` (2,167 MiB, ~25 min to rebuild) |
+| Derived 3' UTRs (RefSeq) | `data/cache/refdata/human_refseq/refseq-110/derived/three_prime_utr.fa` (129,484 UTRs, 25 s to rebuild) |
+| Cached enumeration | `data/work/deeprnai_readout_sites.pkl` (seed, 27 s) and `data/work/deeprnai_nearmatch.pkl` (near-match, 93 s) |
+| Reports | `reports/` — label sensitivity, baseline scores, recall ceiling, reduction curve (git-ignored) |
+| **Colleague's parallel PoC** | `C:\Users\INDISKAAI_LAPTOP_3\Downloads\README_siRNA_PoC.md` — see §9 |
 
 ```bash
 cd C:/IndiskaAI/siRNA/sirna-offtarget
-.venv/Scripts/python -m pytest -q -m "not docker"    # 268 tests
+.venv/Scripts/python -m pytest -q -m "not docker"    # 343 pass, 4 skip
 .venv/Scripts/python -m pytest -q                    # adds docker-dependent tests
 ```
 
-**Correction to a figure this file carried before:** it claimed 241 passing tests. The
-real count at commit 01d8c56 was **230** (verified by running it in the main checkout);
-241 was never right. Phase 3 adds 38, giving **268**.
+**Correction to a figure this file once carried:** it claimed 241 passing tests. The
+real count at 01d8c56 was **230**, verified by running it in the main checkout. Phases 3,
+3.5 and the ceiling work bring it to **343 passing, 4 skipped**.
 
 **Running the suite from a git worktree** needs the worktree's own `src` on the path,
 because the venv's editable install points at the main checkout:
@@ -88,7 +106,8 @@ set globally and commits fail without it.
 | Validation harness | §6.3 | ✅ **Done.** Built before the first model, as required. |
 | 3 — Labels | §5 | ✅ **Done.** Four strategies, one config line, sensitivity report. `docs/phase3_labels.md`. |
 | 3.5 — RefSeq refdata + first scoring | §3.1, §4 | ✅ **Done.** Baselines scored on measured knockdown. `docs/phase3_5_refseq_scoring.md`. |
-| **4 — Features** | **§6.1** | ⬅ **NEXT.** |
+| 3.6 — Near-match + recall ceiling | §3.3 | ✅ **Done.** `docs/recall_ceiling.md`. The near-match route is built and run. |
+| **4 — Features** | **§6.1** | ⬅ **NEXT**, starting with Structure/accessibility (now unblocked, §5.1). |
 | 5 — Models | §6.2 | Blocked on features. |
 
 ### Headline results so far
@@ -105,6 +124,21 @@ set globally and commits fail without it.
 - **Power check corrects the build prompt**: §6.3 says 20–30 held-out compounds
   demonstrate ρ≈0.45. Real figure is **41** for 80% power (20 gives 47%, 30 gives 66%).
   **Scope engagements for ≥41 held-out compounds from held-out projects.**
+- **THE RECALL CEILING — the most decision-relevant number in the project.** Only
+  **32.9% [26.1%, 40.0%]** of measured down-calls are attributable to a canonical seed
+  site, and running the full near-match route raises that only to **34.1%**. Near-match
+  is a real effect (risk ratio 2.74, down-rate 6.73% vs 2.48% background — *higher* per
+  pair than a seed site) but covers just 1.2% of pairs, so it adds **1.2 percentage
+  points**. **~66% of measured down-calls are not attributable to any hybridisation
+  evidence we can compute.** See `docs/recall_ceiling.md`.
+- **Within the ceiling the deterministic pipeline already has commercial value.**
+  Candidate reduction: **28.2x at 10% recall, 14.1x at 20%, 7.4x at the 33% ceiling**,
+  3.8x at 50%, and 1.1x (nothing) at 90%. No model involved.
+- **So "true off-target" must be defined before the next acceptance criterion is set.**
+  If it means *silenced through hybridisation*, we are on track. If it means *any
+  transcript that measurably falls*, a 90%-recall criterion is unreachable by this
+  approach and the residual is assay and biology, not model error. **Raise this with the
+  client.**
 - **Phase 3.5 — the baselines are now scored on measured knockdown, and the honest
   answer is sobering.** Project-disjoint holdout, transcript-level labels, 1,829,111
   instances: POTS AUROC **0.631 [0.540, 0.722]**, batch-only control **0.661
@@ -199,6 +233,36 @@ it contributes no labels.** Do not spend time mining it.
 
 ## 5. Decisions already made — do not relitigate
 
+### 5.1 ⚠ POLICY CHANGE (2026-12-03): research phase, research licences allowed
+
+**Nothing is being delivered to the client yet. We are testing and doing research.**
+The user has confirmed that components under a **non-commercial / research** licence
+**may be used now**. That reopens options `third_party/LICENCES.md` excluded on
+commercial grounds. The register is still correct — it records the *commercial*
+clearance each component will need — but it is no longer the gate on what may be run
+today.
+
+The licences in play split into three kinds, and they behave differently:
+
+| kind | examples | effect of this policy |
+|---|---|---|
+| **Use-restricted** (non-commercial use is the restriction) | ViennaRNA `naview.c`, CMsiRNAdb, AlphaGenome 2 | **Unlocked for research.** Using them now is within their terms. |
+| **Distribution-triggered** (GPL) | siSPOTR + its POTS/SPS tables, bowtie2, RNAstructure | **Nothing changes.** These never restricted internal *use*; the obligation appears only on conveying. Already fine, still needs handling at ship time. |
+| **Paid proprietary** | OligoFormer | **Still excluded.** There is no free research grant to invoke — commercial use is permitted only "subject to payment", with a competing-products bar. |
+
+**The guardrail that must be built before leaning on this** (agreed, not yet
+implemented): add a `research_only` clearance state per component in
+`third_party/LICENCES.md`, and make **`config/mode_client.yaml` refuse to load a config
+that enables a research-only component**. Mode A/B already exists for exactly this kind
+of switch, and this matches the house rule of enforcing principles in code rather than
+in comments. Without it, "we used ViennaRNA for research" quietly becomes "we shipped
+ViennaRNA".
+
+**What this unlocks in practice right now:** ViennaRNA `RNAplfold`, and therefore the
+§6.1 **Structure / target-accessibility** feature family, which was the main Phase 4
+blocker. That is on the critical path rather than a nice-to-have — see §7.
+
+
 All in `third_party/LICENCES.md` with reasoning. Summary of the binding ones:
 
 | Component | Decision |
@@ -248,57 +312,59 @@ All in `third_party/LICENCES.md` with reasoning. Summary of the binding ones:
 
 ## 7. THE NEXT STEP
 
-**Phase 3.5 — RefSeq reference data (§3.1), so the baselines can be scored on measured
-knockdown.** This was the *point* of ingesting DeepRNAi and it is the one thing Phase 3
-could not finish.
+**Phase 4 (§6.1), starting with the Structure / target-accessibility family**, because
+that is the one family with a live mechanistic hypothesis behind it rather than a box to
+tick.
 
-### Why, with the arithmetic
+### Why this one first
 
-DeepRNAi's readouts are **NCBI RefSeq v110** accessions; our reference is GENCODE v50.
-Mapping between them was investigated and **rejected on the numbers**:
+`docs/recall_ceiling.md` establishes that only **32.9% [26.1%, 40.0%]** of measured
+down-calls are attributable to a canonical seed site, and that running the full
+near-match route raises it to just **34.1%**. So ~66% of the signal is unexplained by any
+hybridisation evidence we currently compute. **Accessibility is the most plausible
+mechanistic explanation for part of that gap**: a seed site in a structurally occluded
+3' UTR region should not repress, so accessibility could both (a) remove false positives
+from the 27% of pairs that carry a site, and (b) in principle reveal nothing at all for
+the 73% that do not — which would itself be informative, since it would say the gap is
+assay/biology rather than mechanism.
 
-| route | readouts resolved | of 9,189 |
-|---|---|---|
-| `gencode.v50.metadata.RefSeq`, version-stripped | 8,474 | 92.2% |
-| …of those, with a **byte-identical 3' UTR** | **7,487** | **81.5%** |
-| RefSeq release 110 directly | **9,189** | **100%** (9,181 with a non-empty 3' UTR) |
+§5.1 unlocked ViennaRNA `RNAplfold` for research use, which is what makes this testable.
 
-Mapping substitutes a different 3' UTR for roughly one readout in five while the label
-stays attached — 215 mapped pairs share under half their 7-mer seed sites. The 703 `XM_`
-accessions are structurally unmappable: GENCODE never cross-references Gnomon models.
-Gene-symbol mapping is not a mapping — 9,087 symbols resolve to 260,810 candidate
-transcripts, mean 28.7 each.
+### Concrete steps
 
-### What to do
+1. **Build the `research_only` guardrail first** (§5.1). `mode_client.yaml` must refuse a
+   config enabling a research-only component. Do this before wiring ViennaRNA, not after.
+2. **Wire `features/structure.py`** behind the existing `FeatureFamily` protocol, with
+   ViennaRNA `RNAplfold` as a digest-pinned container, mirroring the bowtie2 runner in
+   `enumerate/align.py` (that pattern works and Docker 29.6.2 is available locally).
+   Several window sizes, as §6.1 asks. **Build with `--disable-naview` if building from
+   source**; the bioconda `libRNA.a` is known to contain naview symbols.
+3. **Test the hypothesis directly before building more features:** among the 27% of
+   pairs that carry a seed site, does accessibility separate the ones that fell from the
+   ones that did not? Use `labels/attributable.py` to see whether "seed site **and**
+   accessible" raises the recall ceiling above the seed-only 32.9%. If it does not, say
+   so and stop adding structure features.
+4. Only then the remaining §6.1 families. The framework is built (`features/base.py`,
+   `features/sequence.py`); `FeatureSet.ablations()` and `.solos()` make "which family
+   carries signal" one call, which §6.1 asks to be reported as a finding.
 
-1. Add `source: "refseq"` to `SpeciesRef` and a third producer in `refdata/extract.py`.
-   Pinned base URL, md5-verified, nothing resolving to "latest":
-   `https://ftp.ncbi.nlm.nih.gov/genomes/all/annotation_releases/9606/110/GCF_000001405.40_GRCh38.p14/`
-   - `GCF_000001405.40_GRCh38.p14_rna.fna.gz` (133 MB) — sequences.
-   - `GCF_000001405.40_GRCh38.p14_rna.gbff.gz` (468 MB) — **prefer this** for UTR spans:
-     its `CDS 71..4495` is already in *transcript* coordinates, a substring operation.
-     The 57 MB `_genomic.gff.gz` also works but disagrees with the FASTA length for 118
-     transcripts (indels/poly-A relative to GRCh38), and 19 readouts sit off the primary
-     `NC_` chromosomes.
-   - Terms: NCBI places no restrictions on use or redistribution. Record it in
-     `third_party/LICENCES.md` under reference data.
-   - Keep GENCODE v50 as the production reference; RefSeq 110 is **dataset-scoped**, used
-     for scoring against DeepRNAi.
-2. Run the seed route + near-match over the 9,189 readout transcripts for the 227 guides.
-3. Score siDirect, POTS and the batch-only control against the Phase-3 labels through the
-   §6.3 harness. **Use `strategy: seed_enrichment`** — §1 above says why DE-count would
-   measure the wrong thing. Report both, since the harness is built for exactly this.
-4. Then swap `SuppliedSeedAnnotator` for `InternalSeedAnnotator` and `SeedMatchRAnnotator`
-   and compare the three. The DeepRNAi numbers in `docs/phase3_labels.md` currently rest
-   on the dataset's **own** seed annotation, which the report labels as third-party.
+### Already built and waiting
 
-### Splits, when you get there
+- `features/base.py` — `FeatureFamily` protocol, `FeatureSet`, ablation/solo sweeps.
+  Families may not share a column name (ablating one would otherwise leave the column in
+  place and measure nothing). A family that can be absent must emit a `*_present`
+  indicator rather than a silent `0.0`.
+- `features/sequence.py` — positional one-hot, k-mer composition, GC, seed identity, end
+  asymmetry.
+- `Instance` now carries `baseline_expression` and `chemistry` (both optional) for the
+  expression-context and chemistry families.
 
-DeepRNAi's published train/test split **is target-disjoint** (train: EIF1AX, INHBE, NCL,
-SULT1A4, TRUB1; test: APOC1, EDEM2, SLC29A1, ZHX2), so it already meets the §6.3 headline
-discipline, and its **76 held-out compounds clear the 41** the power check demands. But
-`project_id` is a declared proxy for a programme and there are only **9** of them behind
-240 compounds, so project-disjoint *k*-folds are coarse. Prefer the published split.
+### Do NOT do next
+
+- **Do not jump to a model.** §11's build order and today's evidence agree: the target is
+  mis-specified before capacity is the constraint. See §6.
+- **Do not chase 90% transcript recall.** It is unreachable in principle on this label —
+  that is what the ceiling means.
 
 ---
 
@@ -317,3 +383,86 @@ discipline, and its **76 held-out compounds clear the 41** the power check deman
   reproducibility. `build_threads: 8` is safe (index depends only on input sequence).
 - Prefer stating a correction with the arithmetic (as with the power check) over
   quietly following a spec that is wrong.
+- **The repository is PUBLIC.** Nothing secret goes in, including pod SSH endpoints. The
+  tip was redacted; the old (stale, rotated) endpoint survives in commits `d1f61ab` and
+  `01d8c56`, written before the remote existed. History can be scrubbed on request.
+- **Measure a long run's cost before launching it.** The first scoring run was heading
+  for ~6.7 hours; measuring the metric cost (~1.1 s per metric at 600k rows) showed the
+  3-fold x 2-split x 200-resample plan was absurd, and a single project-disjoint holdout
+  at 100 resamples finished in 345 s. Kill and re-plan rather than wait.
+- **`cli.py` had no test coverage** and a syntax error in it survived a fully green
+  suite, only surfacing when a long run crashed on startup. `tests/test_cli.py` now
+  imports the module and builds the parser. Any new module with no importing test has
+  the same hole.
+- **Mismatch positions are in guide 5'->3' coordinates** (`Mismatch.guide_position`, not
+  `.position`). `align.py` re-maps reverse-strand hits precisely so siDirect's
+  specificity window means the same thing on every transcript; using alignment-space
+  positions would mirror the window silently.
+- **Delegated code gets read before it ships.** The benchmark module came from a
+  subagent; reviewing it found good work, but the review is not optional.
+
+---
+
+## 9. A parallel PoC exists — read it before duplicating work
+
+`C:\Users\INDISKAAI_LAPTOP_3\Downloads\README_siRNA_PoC.md` describes a colleague's
+independent model built on **the same DeepRNAi dataset**. It is good work and it
+**independently corroborates our central result**. Treat its numbers as reported, not
+verified by us.
+
+**Their design, in one line:** a 9-feature LightGBM ensemble predicting a *compound-level
+potency* label — median log2FC of seed-matched genes minus median log2FC of background
+genes — from the guide sequence alone.
+
+### Where they and we agree (two methods, same conclusion)
+
+- **The batch-only control is not safely beaten.** They report batch-only reaching
+  rho = 0.25 on the official split against their model's 0.332 [0.109, 0.531] — the CI
+  straddles the control, and they call that split "partly confounded". Our harness found
+  batch-only AUROC **0.661** vs POTS **0.631**, CIs overlapping. Different metric,
+  different unit, same verdict.
+- **Split choice dominates.** They measure random-split 0.80 → strict 0.23–0.36, a 3.5x
+  overstatement. That is what our §6.3 inflation table exists to expose.
+- **Raw DE counts are the wrong target.** They rejected "total damage" because it mostly
+  counts seed-site frequency, which public tables already predict. Our Phase-3
+  sensitivity report reached the same place from the other direction (DE-count vs
+  seed-enrichment: rho = -0.145, 0/20 shortlist overlap).
+
+### Where their design is ahead of our default
+
+Their potency label is compound-level and **mechanism-specific by construction**, so it
+is largely immune to the recall ceiling — it never asks the model to explain the ~66% of
+down-calls that are not hybridisation-driven. Our headline scoring used
+`transcript_level`, which §5.4 itself flags as "highest risk of self-deception". **Their
+target shape is the better one for compound ranking**, and it is close to our
+`seed_enrichment` strategy (difference of medians rather than an odds ratio).
+
+### Two swap-before-ship items (NOT blockers now — see §5.1)
+
+Both are distribution-triggered, so they are fine for research and must be swapped
+before anything is conveyed:
+
+1. `pots_log_rc`, their top feature (35% of model decisions), is a lookup into the
+   **siSPOTR POTS table** — a GPL repo artefact our register marks "validate against,
+   never ship".
+2. Their siDirect seed-Tm is **ported from the Perl and verified against it**. Our
+   register requires **clean-room reimplementation only**, since siDirect states no
+   licence anywhere.
+
+**Both already have clean replacements in this repo** from Phase 2: our POTS
+reimplementation matches published inter-guide ratios to +1.8%/-2.8%, and our
+thermodynamics reproduces the SPS table exactly (16,384/16,384, max error 0.000000
+kcal/mol), validated by path without ever committing the table.
+
+### The merge worth proposing
+
+Run their model through **our §6.3 harness** — it would inherit project-disjoint splits,
+cluster-bootstrap CIs, the mandatory batch-only control and the power check — with our
+clean-room POTS and siDirect replacing the two encumbered features. One change that
+de-risks the deliverable and strengthens the validation at the same time.
+
+Their chemistry demo is also our Egli/Manoharan case measured: one sequence in three
+chemistries, GNA7 shifting measured potency from -0.156 to -0.070 while a sequence-only
+model scores all three identically. They call it a gap they cannot fill; our
+`CompoundRecord` already keys identity on (sequence, chemistry, format) and refuses to
+load same-sequence/different-outcome records with no chemistry.
