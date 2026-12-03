@@ -132,7 +132,10 @@ set globally and commits fail without it.
 > replaced the pod three times this session. Always ask for the current SSH line rather
 > than reusing one from this file. The SSH key is `~/.ssh/id_ed25519` (not stored here).
 
-**Current pod (2026-12-03):** `ssh root@213.173.105.96 -p 28462 -i ~/.ssh/id_ed25519`
+**Current pod endpoint: ask the user.** It is deliberately not recorded here — this
+repository is public, and a root SSH endpoint does not belong in it. The endpoint
+rotates on every pod restart anyway, so any value written down is stale by the time
+it is read. The key is `~/.ssh/id_ed25519`, which is not stored here either.
 Costs **$1.287/hr** — tell the user to stop it when idle.
 
 | | |
