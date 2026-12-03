@@ -15,85 +15,33 @@ Continuity file for picking up this project in a new session. Updated **2026-12-
 > PYTHONPATH=<worktree>/src C:/IndiskaAI/siRNA/sirna-offtarget/.venv/Scripts/python -m pytest -q -m "not docker"
 > ```
 
-## ⏳ IN FLIGHT  (updated 2026-12-03, session handover)
+## ⏳ IN FLIGHT  (updated 2026-12-03)
 
-### 1. Structure-family ablation -- ✅ FINISHED (2007 s). Read the result below.
+### 1. External CRISPRi signature availability -- RESEARCH AGENT RUNNING
 
-```bash
-python scripts/ablate_structure.py --accessibility data/work/accessibility.tsv   --max-rows 200000 --folds 4 --resamples 200 --splits project,compound   --out reports/ablation_structure_split.json    # -> reports/ablation_run3.log
-```
-
-Finished in 2007.3 s; `reports/ablation_run3.log` and
-`reports/ablation_structure_split.json` are complete. **Do not recompute
-`data/work/accessibility.tsv`** -- 18 min of RNAplfold, 9,122 transcripts, 3.49M values,
-coordinates verified.
-
-**THE RESULT: accessibility adds nothing.**
-
-| scorer | AUROC, project-disjoint, 4 folds |
-|---|---|
-| `all` (sequence + site_presence + accessibility) | **0.7345** |
-| `without_accessibility` | 0.7331 |
-| `without_site_presence` | 0.7240 |
-| `without_sequence` | 0.7135 |
-| `only_site_presence` | 0.7108 |
-| `only_accessibility` | 0.7116 (**see caveat**) |
-| `only_sequence` | 0.5839 |
-| `batch_only` | **0.5033** |
-
-- **Accessibility contributes +0.0014 AUROC** on a 0.7345 baseline -- 0.2% relative.
-  Negligible in size. Do NOT state it as "tested against the CI and found null": the
-  0.1372 figure is the mean per-fold CI width of the *level*, not an interval on the
-  *delta*, so that comparison is a heuristic. The same heuristic would have cleared the
-  72x larger +0.1024 delta from the confounded run. The design is underpowered either
-  way (9 projects, 20% power).
-- **The fitted model clears its floor decisively** (0.7345 vs 0.5033), and that
-  comparison IS fair -- identical rows, folds and splits, refit on `split.train` only.
-  But do NOT set it against the earlier POTS 0.631 vs control 0.661 as though fitting
-  were proven to be the difference: that was a single holdout over all 1,829,111 rows
-  and 240 compounds scoring a fixed rule, versus 4-fold CV over a 209,850-row,
-  27-compound subsample. Too much changed between them.
-- ⚠ **`only_accessibility` (0.7116) is not a clean measure of openness.**
-  `StructureFamily._absent()` zero-fills every accessibility column when a transcript has
-  no seed site, so all-zeros encodes "no site" and the solo family still carries presence
-  through its fill. That is why it lands within 0.001 of `only_site_presence` (0.7108).
-  The headline `all` vs `without_accessibility` test is unaffected -- both arms contain
-  presence. **Fix before relying on any solo-family number: give the accessibility family
-  its own missingness indicator, or restrict solo runs to site-bearing rows.**
-- ⚠ **Candidate reduction 62.9x @10% recall is NOT comparable to the 28.2x in
-  `docs/recall_ceiling.md`.** Different row sets (209,850 vs 1,829,111), different
-  prevalence, and the 28.2x is in-sample with no split at all. The fair in-run
-  comparison is `only_site_presence` 21.8x -> `all` 62.9x.
-- `struct_site_acc_mean` carries a **negative** weight (-0.064) where the hypothesis
-  predicts positive.
-
-**The number to read:** `all` vs `without_accessibility`, and `only_accessibility`
-(5 columns, no seed information). Two earlier runs were confounded or ran stale code;
-their logs are kept for comparison but **do not quote them**:
-
-| log | what it really was |
-|---|---|
-| `ablation_run.log` (400k) | presence+accessibility merged -- measured the SEED |
-| `ablation_run2.log` (200k) | same confound, stale script (patch silently rolled back) |
-| `ablation_run3.log` | the separated run. **This is the one.** |
-
-> **Treat any delta under ~0.11 AUROC as noise.** The two confounded runs gave 0.625
-> and 0.735 for the same scorer on different compound subsamples of the same data.
-> That swing is what "9 projects, 20% power" looks like.
+Looking for per-gene downstream knockdown signatures (processed DE tables, not raw
+counts) for the nine DeepRNAi targets -- EIF1AX, INHBE, NCL, SULT1A4, TRUB1, APOC1,
+EDEM2, SLC29A1, ZHX2 -- preferably in **HepG2**. Candidates: Nadig et al. genome-scale
+Perturb-seq (reportedly covers HepG2), Replogle 2022 (`gwps.wi.mit.edu`, K562/RPE1),
+scPerturb, Virtual Cell Challenge 2025. If it had not returned by the time you read this,
+re-run the search; **this is the one thing that could still rescue §5.5**, because an
+external signature is independent of our project/batch structure.
 
 ### 2. Team briefing deck -- NOT STARTED
 
 User asked for a **slide deck**, **mixed audience** (narrative + decisions up front,
 technical detail later), covering: what we built, what the client has, what the client
-wants, how to build it, steps, workflow, figures. Research was scoped to "targeted gaps
-only" and is **done** -- see §5.3 below. Start with
+wants, how to build it, steps, workflow, figures. Research is done (§5.3). Start with
 `Artifact action="quickstart" intent="slides"`.
 
 ### 3. Connectors
 
-**Claude Docs is the only connector actually linked.** Google Docs/Slides, Notion,
-Slack, Atlassian, Box etc. expose only `authenticate` tools -- not connected. Artifacts
-need no connector.
+**Claude Docs is the only connector actually linked.** Google Docs/Slides, Notion, Slack,
+Atlassian, Box etc. expose only `authenticate` tools. Artifacts need no connector.
+
+> **The pod is STOPPED and should stay stopped.** Everything since Phase 3 ran on the
+> laptop; Docker 29.6.2 serves the pinned bowtie2 and RNAplfold containers locally.
+> `/workspace/siRNA/env` survives a stop. **Endpoint rotates on restart; ask the user.**
 
 ---
 
@@ -192,6 +140,12 @@ set globally and commits fail without it.
 - **Power check corrects the build prompt**: §6.3 says 20–30 held-out compounds
   demonstrate ρ≈0.45. Real figure is **41** for 80% power (20 gives 47%, 30 gives 66%).
   **Scope engagements for ≥41 held-out compounds from held-out projects.**
+- **The 66% residual is NOT explained by downstream-of-target effects** — tested, not
+  assumed. A leave-one-guide-out construction finds a real ~6 pp association (two
+  constructions agree), but the within-target dose-response test that would make it
+  biological comes back mixed (rho -0.42 to +0.30 across five targets, largest target
+  null). In DeepRNAi target == project, so batch cannot be excluded. **See §5.5. Do not
+  quote the 6 pp as biology.**
 - **THE RECALL CEILING — the most decision-relevant number in the project.** Only
   **32.9% [26.1%, 40.0%]** of measured down-calls are attributable to a canonical seed
   site, and running the full near-match route raises that only to **34.1%**. Near-match
@@ -300,6 +254,69 @@ it contributes no labels.** Do not spend time mining it.
 ---
 
 ## 5. Decisions already made — do not relitigate
+
+### 5.5 ⚠ Downstream-of-target does NOT explain the residual (tested 2026-12-03)
+
+`scripts/downstream_evidence.py`, reports in `reports/downstream_evidence*.json`.
+
+**The question.** `docs/recall_ceiling.md` leaves ~66% of measured down-calls unattributable
+to hybridisation. Leading hypothesis: they are the secondary consequence of the *intended*
+target falling. If true, filling `labels.exclude_pathway_genes` would shrink the residual.
+
+**The design, and why it is within-dataset.** DeepRNAi already contains the experiment:
+many guides share a target (EIF1AX 84, EDEM2 54, NCL 44 ...) and **guides against one
+target have different seeds**, so they differ in off-target profile while sharing the
+on-target consequence. Evidence is built **leave-one-guide-out** — for compound `c`, the
+downstream set comes from the *other* guides against the same target — and scored through
+`labels/attributable.py` as a population rate, never as a per-transcript relabelling. A
+**count-matched different-target control** absorbs generic ribosomal/proteostasis/stress
+signal, which is the "uninteresting positive" any such test invites.
+
+**Result: a real association, ~6 percentage points, reproduced by two independent
+constructions.**
+
+| construction | same-target ceiling | matched control | net |
+|---|---|---|---|
+| vote, support 0.50 | 0.3% | 0.0% | ~0.3 pp |
+| vote, support 0.30 | 0.6% | 0.1% | ~0.5 pp |
+| **vote, support 0.15** | **9.1%** [7.3, 11.2] | 2.8% [2.0, 3.7] | **~6.3 pp** |
+| **mean log2FC <= -0.10** | **8.7%** [6.4, 10.1] | 3.2% [1.4, 5.1] | **~5.5 pp** |
+
+(The strict vote rule finds almost nothing because it demands a transcript independently
+clear FC+FDR in half the other guides — a subtle shared shift never does. Loosening it, or
+averaging effect size instead, is what exposes the signal.)
+
+**⛔ But it is NOT demonstrably biological, and must not be used.** In DeepRNAi
+`project_id` **is** the target gene, so "shared across same-target guides" is identical to
+"shared across same-project guides" — project-level batch is an alternative explanation
+the different-target control cannot rule out, because that control sits in other projects
+by construction.
+
+The discriminating test compares **within** a target, holding project and batch fixed: a
+genuine downstream consequence should be stronger in a compound that actually knocked its
+target down (on-target log2FC ranges -3.97 to +1.61, so there is real contrast). Prediction:
+negative rho. Result over 139 compounds:
+
+| target | n | Spearman rho |
+|---|---|---|
+| TRUB1 | 10 | **-0.418** |
+| EDEM2 | 37 | **-0.322** |
+| EIF1AX | 45 | -0.058 |
+| NCL | 28 | +0.088 |
+| SLC29A1 | 5 | +0.300 |
+
+Two targets support it, the largest (EIF1AX, n=45) is null, one runs the wrong way. The
+pooled -0.235 does **not** hold target fixed and is therefore not evidence. **Verdict: the
+~6 pp excess is a statistical association that this dataset cannot separate from project
+structure.** Do not fill `exclude_pathway_genes` from it and do not quote the 6 pp as
+"downstream biology".
+
+**What would settle it** — either is a real experiment, not a re-analysis:
+1. An **external** CRISPRi Perturb-seq signature (independent of our batch structure;
+   Nadig/Replogle covers HepG2). Availability was being researched when this was written.
+2. **Client data where project != target**, which breaks the confound by design. Worth
+   stating in the data-design ask: *projects that each span more than one target gene are
+   substantially more informative than projects that do not.*
 
 ### 5.4 CellGemma assessed 2026-12-03 — cleared on licence, not used, but it pointed at a real gap
 
