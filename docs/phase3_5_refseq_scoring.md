@@ -162,11 +162,95 @@ it, and it sets the bar a Phase-5 model has to clear.
 
 **AUROC is reported here as a diagnostic, not as the headline.** §10 is explicit that at
 the high-recall operating point that matters, candidate reduction at fixed recall is the
-number; the harness emits that alongside.
+number. That number is in §4, and it is the uncomfortable part.
 
 ---
 
-## 4. Two honest limitations in this scoring
+## 4. Through the §6.3 harness — and the number that matters
+
+Project-disjoint holdout, 2 held-out projects, 100 cluster-bootstrap resamples,
+transcript-level labels, 1,829,111 instances.
+
+| scorer | AUROC [95% CI] | avg precision | **retention @ 90% recall** |
+|---|---|---|---|
+| `sispotr_pots` | 0.631 [0.540, 0.722] | 0.081 [0.038, 0.202] | **1.000 [1.000, 1.000]** |
+| `batch_only_control` | **0.661 [0.500, 0.723]** | 0.064 [0.057, 0.071] | 0.654 [0.486, 1.000] |
+| `sidirect_seed_tm` | 0.536 [0.415, 0.720] | 0.058 [0.058, 0.090] | 0.931 [0.794, 1.000] |
+| `sidirect_full` | identical to the row above — see §5 | | |
+
+Three things have to be said plainly.
+
+**1. The batch-only control is not beaten.** Its AUROC point estimate (0.661) is *higher*
+than POTS's (0.631), and the confidence intervals overlap almost completely. On this
+split, experimental structure alone — effectively just "HepG2 or Huh7" — accounts for as
+much apparent performance as the mechanistic score. This is principle 2 doing exactly the
+job it exists for. **We cannot claim POTS beats the floor on this dataset**, and any
+report that quoted POTS's 0.631 without the control's 0.661 beside it would be
+misleading.
+
+**2. Candidate reduction at 90% recall is 1.000 — no reduction at all.** §10 names this
+"the commercial number", and for the seed route on a raw DE label it is zero. That is not
+a tuning problem; it is arithmetic, and §5 below gives the reason.
+
+**3. The harness refuses to let any of this read as evidence.** It reports
+`UNDERPOWERED: 9 held-out projects give 20% power to detect rho=0.45; 41 are needed for
+80%. The smallest rho detectable at 80% power here is 0.84.` The power check (which
+already corrected the build prompt's 20–30 to 41) is being applied to the project count,
+which is the stricter and correct reading of "held-out projects".
+
+### Why retention is exactly 1.000
+
+| | n | share |
+|---|---|---|
+| rows | 1,827,919 | |
+| positives (called down) | 46,228 | 2.53% |
+| rows with **no** canonical seed site (POTS = 0) | 1,337,901 | 73.2% |
+| **positives with no canonical seed site** | **22,753** | **49.2% of all positives** |
+
+**Roughly half of every measurably downregulated transcript carries no canonical seed
+site at all.** So the maximum recall reachable while discarding even one zero-scoring
+candidate is **50.8%**. A 90% recall target therefore forces every zero-score row to be
+kept, and retention is 1.000 by construction, for any seed-only score whatsoever.
+
+What the seed route *can* do, below that ceiling:
+
+| recall target | candidates that must be kept |
+|---|---|
+| 50% | **26.4%** |
+| 60% | 54.2% |
+| 70% | 68.2% |
+| 80% | 78.7% |
+| 90% | 90.0% |
+
+A 3.8-fold candidate reduction at 50% recall is a real result. It is also not the product
+the client was promised, which is reduction at *high* recall, because missing a real
+liability is the costly error.
+
+### The reading that matters for Phase 4-5
+
+That 49.2% is not evidence of a seed-independent silencing mechanism waiting to be
+modelled. A transcript is "positive" here if it clears a fold-change and FDR cut-off, and
+Phase 3 already showed what that label mostly contains: SIDP492 silences 2,031
+transcripts at a seed odds ratio of 1.17 — cytotoxicity, not hybridisation. A
+hybridisation-based score is being asked to recover transcripts that did not fall by
+hybridisation, and no amount of model capacity fixes that.
+
+So the recall ceiling is a **label problem before it is a feature problem**, and it
+points at three things in order:
+
+1. **Score against a mechanism-specific label.** Phase 3 built `seed_enrichment` for this
+   reason and the §5 spec calls it preferred. These numbers are against
+   `transcript_level`, the strategy §5.4 itself flags as the "highest risk of
+   self-deception".
+2. **Run the near-match route**, so hybridisation events that are not canonical 3' UTR
+   seed sites — the near-perfect matches DeepRNAi labels `NPM (15mer)` — are scored at
+   all. They currently contribute nothing.
+3. **Only then add features and a model.** Capacity is not the binding constraint here;
+   the target is.
+
+---
+
+## 5. Two honest limitations in this scoring
 
 ### The batch-only control has one bit of information
 
@@ -206,7 +290,7 @@ a bowtie2 index over 9,181 transcripts and 227 guides across both strands. Not d
 
 ---
 
-## 5. What this leaves open
+## 6. What this leaves open
 
 - **Near-match route over the readout transcripts**, to make siDirect's specificity half
   real and to supply the mismatch geometry Phase 4 features want.

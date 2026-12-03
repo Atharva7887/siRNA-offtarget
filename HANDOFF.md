@@ -105,6 +105,28 @@ set globally and commits fail without it.
 - **Power check corrects the build prompt**: §6.3 says 20–30 held-out compounds
   demonstrate ρ≈0.45. Real figure is **41** for 80% power (20 gives 47%, 30 gives 66%).
   **Scope engagements for ≥41 held-out compounds from held-out projects.**
+- **Phase 3.5 — the baselines are now scored on measured knockdown, and the honest
+  answer is sobering.** Project-disjoint holdout, transcript-level labels, 1,829,111
+  instances: POTS AUROC **0.631 [0.540, 0.722]**, batch-only control **0.661
+  [0.500, 0.723]**. **The control is not beaten** — its point estimate is higher and the
+  CIs overlap almost entirely, so experimental structure alone (effectively just HepG2
+  vs Huh7) explains as much as the mechanistic score here. Never quote POTS's 0.631
+  without the control's 0.661 beside it.
+- **Candidate reduction at 90% recall — "the commercial number" (§10) — is 1.000, i.e.
+  none.** Not a tuning problem, arithmetic: **49.2% of all downregulated transcripts
+  carry no canonical seed site**, so the highest recall reachable while discarding
+  anything at all is **50.8%**. Below the ceiling the route does work: 50% recall needs
+  keeping only **26.4%** of candidates, a 3.8x reduction.
+- **That ceiling is a label problem before it is a feature problem.** A transcript counts
+  as positive if it clears FC+FDR, and Phase 3 showed what that mostly contains
+  (SIDP492: 2,031 transcripts down at a seed odds ratio of 1.17 — cytotoxicity). A
+  hybridisation score is being asked to recover transcripts that did not fall by
+  hybridisation. Fix the target before adding capacity.
+- **Phase 3.5 — POTS's mechanism is nonetheless real and now independently confirmed.**
+  Down-call rate by best site class, unfitted: none 1.70%, 6mer 3.02%, 7mer-A1 4.34%,
+  7mer-m8 5.65%, 8mer 8.22% — the published weight order (3.6/6.6/7.7/14.6) reproduced
+  by measured silencing. Any seed site at all is **2.82x**. Our seed route also agrees
+  with DeepRNAi's own annotation with **zero misses** across 289,748 pairs.
 - **Phase 3 — the label strategy changes the answer completely.** On DeepRNAi, DE-count
   and seed-enrichment rank the same 251 units at Spearman **ρ = −0.145** and share
   **0 of 20** shortlisted compounds (held-out split: ρ = −0.052, 0/20). SIDP492 silences

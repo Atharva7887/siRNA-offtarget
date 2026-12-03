@@ -55,6 +55,17 @@ class Instance:
     #: Experimental context: experiment, batch, cell system, dose band, timepoint,
     #: platform. Nothing here may describe the compound -- see `batch_only.py`.
     context: Mapping[str, str] = field(default_factory=dict)
+    #: Baseline abundance of THIS transcript in the assayed system, in the dataset's own
+    #: unit. §6.1's "expression context" family. `None` means not recorded, which is a
+    #: different statement from "not expressed" -- a transcript that is absent cannot be
+    #: observed to fall, while one whose abundance was never measured might have fallen
+    #: unseen. `features/expression.py` keeps the two apart instead of encoding both as 0.
+    baseline_expression: float | None = None
+    #: Positional chemical modification of the guide and passenger strands, 5'->3'.
+    #: `None` means not recorded. Chemistry is a compound identity key, not only a
+    #: feature (Egli, Schlegel & Manoharan, RNA 29(4):402-414, 2023) -- see
+    #: `labels/records.py`. This field exists so Phase 4 can also *use* it as a feature.
+    chemistry: Mapping[str, Any] | None = None
 
     @property
     def group(self) -> str:
