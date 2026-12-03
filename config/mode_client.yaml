@@ -23,3 +23,9 @@ storage:
   # Server-side encryption is required for client data.
   sse: "aws:kms"
   kms_key_id: ""
+
+compliance:
+  # Mode B is the client's data and the path to a deliverable. Pinned here so a
+  # research-only component cannot reach it even if default.yaml permits one.
+  phase: deliverable
+  research_only_enabled: []

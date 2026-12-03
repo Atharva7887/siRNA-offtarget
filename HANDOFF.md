@@ -250,13 +250,21 @@ The licences in play split into three kinds, and they behave differently:
 | **Distribution-triggered** (GPL) | siSPOTR + its POTS/SPS tables, bowtie2, RNAstructure | **Nothing changes.** These never restricted internal *use*; the obligation appears only on conveying. Already fine, still needs handling at ship time. |
 | **Paid proprietary** | OligoFormer | **Still excluded.** There is no free research grant to invoke — commercial use is permitted only "subject to payment", with a competing-products bar. |
 
-**The guardrail that must be built before leaning on this** (agreed, not yet
-implemented): add a `research_only` clearance state per component in
-`third_party/LICENCES.md`, and make **`config/mode_client.yaml` refuse to load a config
-that enables a research-only component**. Mode A/B already exists for exactly this kind
-of switch, and this matches the house rule of enforcing principles in code rather than
-in comments. Without it, "we used ViennaRNA for research" quietly becomes "we shipped
-ViennaRNA".
+**The guardrail is now BUILT** (`src/sirna_ot/compliance.py`, 23 tests). Two gates,
+because one is trivially bypassed:
+
+1. **Declaration** — `compliance.research_only_enabled` lists what a run may use.
+   `config/mode_client.yaml` pins `phase: deliverable`, so client mode refuses any
+   research-only component at config load. Unknown names are rejected, not ignored, so
+   a typo cannot silently disable the guard.
+2. **Use** — every call site calls `compliance.require_component(config, name)`, which
+   refuses unless the component is *both* declared *and* permitted by the phase.
+
+Gate 1 alone is bypassed by not declaring; Gate 2 alone leaves no reviewable record of
+what a run depended on. `results_disclaimer()` emits the line for a provenance record,
+so results needing re-derivation before a deliverable are **known rather than guessed
+at**. `third_party/LICENCES.md` carries the matching `RESEARCH-OK` state and, for each
+component, the clean alternative to swap in.
 
 **What this unlocks in practice right now:** ViennaRNA `RNAplfold`, and therefore the
 §6.1 **Structure / target-accessibility** feature family, which was the main Phase 4
@@ -332,8 +340,10 @@ assay/biology rather than mechanism.
 
 ### Concrete steps
 
-1. **Build the `research_only` guardrail first** (§5.1). `mode_client.yaml` must refuse a
-   config enabling a research-only component. Do this before wiring ViennaRNA, not after.
+1. ~~Build the `research_only` guardrail first~~ — **DONE** (`compliance.py`). Wire
+   ViennaRNA by declaring `compliance.research_only_enabled: [viennarna]` and calling
+   `require_component(config, "viennarna")` inside the structure adapter before it
+   shells out.
 2. **Wire `features/structure.py`** behind the existing `FeatureFamily` protocol, with
    ViennaRNA `RNAplfold` as a digest-pinned container, mirroring the bowtie2 runner in
    `enumerate/align.py` (that pattern works and Docker 29.6.2 is available locally).

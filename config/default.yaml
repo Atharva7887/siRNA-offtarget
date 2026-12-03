@@ -207,6 +207,18 @@ labels:
   binary_source: de_count
   binary_threshold: 50.0
 
+# --------------------------------------------------------------------------- #
+# Licence clearance (section 5.1). Enforced by sirna_ot.compliance, not by review.
+# --------------------------------------------------------------------------- #
+compliance:
+  # research    -> research-only components may be used, if declared below
+  # deliverable -> they may not. mode_client.yaml pins this to deliverable.
+  phase: research
+  # Research-only components this run may use. Empty by default: a dependency has to
+  # be asked for explicitly, so every result that relies on one can be found again.
+  # Known names: alphagenome2, cmsirnadb, nupack, viennarna
+  research_only_enabled: []
+
 output:
   # Column order is fixed and explicit so output is byte-identical across pandas versions.
   candidate_table_columns:

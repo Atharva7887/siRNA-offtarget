@@ -419,9 +419,34 @@ class StorageConfig(_Base):
         return self
 
 
+class ComplianceConfig(_Base):
+    """Licence clearance for this run (§5.1). Enforced, not documented.
+
+    `phase: research` permits components under a research-only licence; `deliverable`
+    forbids them. `mode_client.yaml` pins `deliverable`, so a client-mode run cannot
+    enable one even by accident.
+    """
+
+    phase: Literal["research", "deliverable"] = "research"
+    #: Research-only components this run may use. Each must also be declared at its
+    #: point of use via `compliance.require_component`, so a dependency cannot be
+    #: silent. Unknown names are rejected rather than ignored.
+    research_only_enabled: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _clearance(self) -> "ComplianceConfig":
+        from sirna_ot.compliance import assert_phase_allows, validate_declared
+
+        cleaned = validate_declared(self.research_only_enabled)
+        object.__setattr__(self, "research_only_enabled", cleaned)
+        assert_phase_allows(self.phase, cleaned)
+        return self
+
+
 class Config(_Base):
     schema_version: int
     mode: str
+    compliance: ComplianceConfig = Field(default_factory=ComplianceConfig)
     determinism: DeterminismConfig = Field(default_factory=DeterminismConfig)
     paths: PathsConfig = Field(default_factory=PathsConfig)
     refdata: RefdataConfig
