@@ -295,13 +295,33 @@ def main() -> int:
     # that MORE accessible sites repress MORE, i.e. a positive coefficient on
     # accessibility. A strong negative would mean the feature is working, but not
     # for the reason claimed -- worth seeing rather than inferring from AUROC.
-    coefficients = report.scorers.get("lin_all", {}).get("coefficients")
-    if coefficients:
-        struct = {k: v for k, v in coefficients.items() if k.startswith("struct_")}
+    # `report.scorers` describes the scorers the harness was HANDED, which are unfitted
+    # -- it refits a fresh copy inside each fold and those are discarded. So fit one
+    # explicitly here purely to read the weights. This is NOT a validation number: it
+    # is fitted on everything and is only used to see the sign of the accessibility
+    # terms.
+    inspection = next(
+        (s for s in scorers if getattr(s, "name", "") == "lin_all"), None
+    )
+    if inspection is not None:
+        struct = {
+            name: value
+            for name, value in inspection.refit(instances, labels)
+            .describe()
+            .get("coefficients", {})
+            .items()
+            if name.startswith("struct_")
+        }
         if struct:
-            print("\n=== structure coefficients in lin_all (last fold) ===")
+            print("\n=== structure coefficients (fitted on ALL rows, for sign only) ===")
+            print("  the hypothesis predicts a POSITIVE weight on accessibility:")
             for name, value in sorted(struct.items(), key=lambda kv: -abs(kv[1])):
-                print(f"  {name:26} {value:+.4f}")
+                print(f"  {name:26} {value:+.5f}")
+            payload_struct = struct
+        else:
+            payload_struct = {}
+    else:
+        payload_struct = {}
 
     payload = report.to_dict()
     payload["ablation"] = {
@@ -311,6 +331,11 @@ def main() -> int:
         "label_strategy": args.strategy,
         "n_rows": len(instances),
         "n_positive": sum(labels),
+        "structure_coefficients_all_rows": payload_struct,
+        "ci_note": (
+            "AUROC brackets in the console are the mean of per-fold CI bounds, not a "
+            "pooled interval. Per-fold intervals are in report['headline']."
+        ),
     }
     payload["clearance"] = {
         "research_only_enabled": list(config.compliance.research_only_enabled),
