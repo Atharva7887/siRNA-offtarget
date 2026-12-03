@@ -70,9 +70,31 @@ def site_requests(
     return requests
 
 
+#: Columns that describe **whether there is a site at all**, not how open it is.
+#: These carry the seed signal, which is already measured by POTS and by the
+#: recall-ceiling work (RR 2.85). Keeping them in a family labelled "structure" makes
+#: an ablation report seed presence as though it were accessibility -- the first run of
+#: this ablation did exactly that, with `struct_present` the largest weight by far.
+PRESENCE_COLUMNS: tuple[str, ...] = (
+    "struct_n_sites_scored",
+    "struct_present",
+    "struct_unfolded",
+)
+
+
 @dataclass(frozen=True)
 class StructureFamily:
-    """Accessibility of a guide's seed sites in a transcript's 3' UTR."""
+    """Accessibility of a guide's seed sites in a transcript's 3' UTR.
+
+    `group` splits the columns into two ablatable families:
+
+    * ``"presence"`` -- is there a site, how many, was the transcript folded.
+    * ``"accessibility"`` -- how open those sites are. **The actual hypothesis.**
+
+    Run as two families, `without_accessibility` vs `all` answers the question that
+    matters: does openness add anything *conditional on a site being there*? Run as one
+    family (``"all"``), it cannot, because presence dominates.
+    """
 
     lookup: AccessibilityLookup
     #: transcript_id -> 3' UTR sequence.
@@ -80,31 +102,40 @@ class StructureFamily:
     seed_start: int = 2
     seed_end: int = 8
     context_lengths: tuple[int, ...] = DEFAULT_CONTEXT_LENGTHS
+    group: str = "all"
     name: str = "structure"
+
+    def __post_init__(self) -> None:
+        if self.group not in ("all", "presence", "accessibility"):
+            raise StructureError(
+                f"unknown group {self.group!r}; expected all|presence|accessibility"
+            )
+
+    @property
+    def _all_columns(self) -> tuple[str, ...]:
+        cols = ["struct_site_acc_max", "struct_site_acc_mean"]
+        for length in self.context_lengths:
+            cols.append(f"struct_u{length}_max")
+        cols.extend(PRESENCE_COLUMNS)
+        return tuple(cols)
 
     @property
     def columns(self) -> tuple[str, ...]:
-        cols = [
-            "struct_site_acc_max",
-            "struct_site_acc_mean",
-        ]
-        for length in self.context_lengths:
-            cols.append(f"struct_u{length}_max")
-        cols.extend(
-            [
-                "struct_n_sites_scored",
-                "struct_present",
-                "struct_unfolded",
-            ]
-        )
-        return tuple(cols)
+        if self.group == "presence":
+            return tuple(c for c in self._all_columns if c in PRESENCE_COLUMNS)
+        if self.group == "accessibility":
+            return tuple(c for c in self._all_columns if c not in PRESENCE_COLUMNS)
+        return self._all_columns
+
+    def _select(self, values: dict[str, float]) -> dict[str, float]:
+        return {column: values[column] for column in self.columns}
 
     def _absent(self, *, unfolded: bool) -> dict[str, float]:
-        values = {column: ABSENT_FILL for column in self.columns}
+        values = {column: ABSENT_FILL for column in self._all_columns}
         values["struct_n_sites_scored"] = 0.0
         values["struct_present"] = 0.0
         values["struct_unfolded"] = 1.0 if unfolded else 0.0
-        return values
+        return self._select(values)
 
     def compute(self, instance: Instance) -> dict[str, float]:
         transcript_id = instance.transcript_id
@@ -136,7 +167,7 @@ class StructureFamily:
         if not site_values:
             return self._absent(unfolded=False)
 
-        values = {column: ABSENT_FILL for column in self.columns}
+        values = {column: ABSENT_FILL for column in self._all_columns}
         values["struct_site_acc_max"] = max(site_values)
         values["struct_site_acc_mean"] = sum(site_values) / len(site_values)
         for length in self.context_lengths:
@@ -145,11 +176,12 @@ class StructureFamily:
         values["struct_n_sites_scored"] = float(len(site_values))
         values["struct_present"] = 1.0
         values["struct_unfolded"] = 0.0
-        return values
+        return self._select(values)
 
     def describe(self) -> dict[str, Any]:
         return {
-            "family": "structure (local target accessibility)",
+            "family": f"structure/{self.group} (local target accessibility)",
+            "group": self.group,
             "seed_window": [self.seed_start, self.seed_end],
             "context_lengths": list(self.context_lengths),
             "aggregation": (

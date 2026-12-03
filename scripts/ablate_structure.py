@@ -262,10 +262,12 @@ def main() -> int:
 
     by_tag = dict(rows)
     delta = None
-    if "all" in by_tag and "without_structure" in by_tag:
-        delta = by_tag["all"]["mean"] - by_tag["without_structure"]["mean"]
-        print(f"\n  structure contributes: {delta:+.4f} AUROC "
-              f"(all - without_structure)")
+    if "all" in by_tag and "without_accessibility" in by_tag:
+        delta = by_tag["all"]["mean"] - by_tag["without_accessibility"]["mean"]
+        print(f"\n  ACCESSIBILITY contributes: {delta:+.4f} AUROC "
+              f"(all - without_accessibility)")
+        print("  i.e. what openness adds on top of seed presence and sequence --")
+        print("  which is the hypothesis, as distinct from re-measuring the seed.")
         # A per-fold spread is the only honest yardstick here: the bracket above is the
         # mean of per-fold CI bounds, not a pooled interval, so it cannot be read as a
         # significance test on the delta.

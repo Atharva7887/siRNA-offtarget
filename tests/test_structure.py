@@ -490,3 +490,83 @@ def test_family_reads_the_position_the_precompute_wrote():
         site.end / 1000 + site.length / 100
     )
     assert values["struct_u1_max"] == pytest.approx(site.end / 1000 + 1 / 100)
+
+
+# --------------------------------------------------------------------------- #
+# Presence vs accessibility — keeping the seed signal out of the structure claim
+# --------------------------------------------------------------------------- #
+
+
+def test_presence_and_accessibility_partition_the_columns():
+    """Disjoint and complete, or an ablation over them double-counts or loses a column."""
+    from sirna_ot.features.structure import PRESENCE_COLUMNS
+
+    kwargs = dict(lookup=AccessibilityLookup(), utrs={})
+    whole = StructureFamily(**kwargs, group="all").columns
+    presence = StructureFamily(**kwargs, group="presence", name="p").columns
+    access = StructureFamily(**kwargs, group="accessibility", name="a").columns
+    assert set(presence) & set(access) == set()
+    assert set(presence) | set(access) == set(whole)
+    assert set(presence) == set(PRESENCE_COLUMNS)
+
+
+def test_accessibility_group_carries_no_site_count():
+    """The confound this split exists to remove.
+
+    struct_present is a seed-site indicator. Leaving it inside a family called
+    "structure" made the first ablation report the seed signal -- already measured at
+    RR 2.85 -- as though openness had produced it.
+    """
+    access = StructureFamily(
+        lookup=AccessibilityLookup(), utrs={}, group="accessibility", name="a"
+    )
+    assert not any(c in access.columns for c in
+                   ("struct_present", "struct_n_sites_scored", "struct_unfolded"))
+    assert all(c.startswith("struct_") for c in access.columns)
+
+
+def test_each_group_computes_exactly_its_own_columns():
+    region = "TTTT" + "G" + "CGCGTA" + "A" + "TTTT"
+    site = classify_seed_sites(GUIDE, region)[0]
+    lookup = AccessibilityLookup(transcripts={"T1"})
+    for end, length in site_requests(GUIDE, region, context_lengths=(1, 8, 15)):
+        lookup.values[("T1", end, length)] = 0.5
+    instance = Instance(compound_id="c", transcript_id="T1", guide=GUIDE)
+    for group in ("all", "presence", "accessibility"):
+        family = StructureFamily(
+            lookup=lookup, utrs={"T1": region}, group=group, name=f"s_{group}"
+        )
+        values = family.compute(instance)
+        assert set(values) == set(family.columns), group
+        assert all(math.isfinite(v) for v in values.values()), group
+    # And the shared computation agrees across groups.
+    whole = StructureFamily(lookup=lookup, utrs={"T1": region}, group="all").compute(instance)
+    access = StructureFamily(
+        lookup=lookup, utrs={"T1": region}, group="accessibility", name="a"
+    ).compute(instance)
+    for column, value in access.items():
+        assert whole[column] == pytest.approx(value)
+
+
+def test_an_unknown_group_is_refused():
+    from sirna_ot.features.structure import StructureError
+
+    with pytest.raises(StructureError, match="unknown group"):
+        StructureFamily(lookup=AccessibilityLookup(), utrs={}, group="structure")
+
+
+def test_the_three_families_form_a_valid_feature_set():
+    from sirna_ot.features.sequence import SequenceFeatures
+
+    kwargs = dict(lookup=AccessibilityLookup(), utrs={})
+    feature_set = FeatureSet(families=(
+        SequenceFeatures(),
+        StructureFamily(**kwargs, group="presence", name="site_presence"),
+        StructureFamily(**kwargs, group="accessibility", name="accessibility"),
+    ))
+    assert feature_set.names == ("sequence", "site_presence", "accessibility")
+    # Leave-one-out now includes the comparison that answers the hypothesis.
+    assert "accessibility" in dict(feature_set.ablations())
+    without = feature_set.without("accessibility")
+    assert not any(c.startswith("struct_site_acc") for c in without.columns)
+    assert "struct_present" in without.columns   # presence survives, as intended
