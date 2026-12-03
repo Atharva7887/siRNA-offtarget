@@ -1,0 +1,324 @@
+"""Structure family, accessibility engine and the linear model (§6.1, §6.2).
+
+The engine itself needs a container, so it is exercised through a stub here and marked
+`docker` where the real binary is required. The parsing, the absence policy and the
+clearance gate all run without one.
+"""
+
+from __future__ import annotations
+
+import math
+
+import pytest
+
+from sirna_ot.baselines.base import Instance
+from sirna_ot.compliance import ClearanceError
+from sirna_ot.config import load_config
+from sirna_ot.features.accessibility import (
+    AccessibilityError,
+    AccessibilityLookup,
+    RNAplfoldEngine,
+    UnpairedProfile,
+    parse_lunp,
+)
+from sirna_ot.features.base import ABSENT_FILL, FeatureSet
+from sirna_ot.features.structure import StructureFamily, build_lookup, site_requests
+
+LUNP = """#unpaired probabilities
+ #i$\tl=1\t2\t3
+1\t0.900000\tNA\tNA
+2\t0.800000\t0.700000\tNA
+3\t0.600000\t0.500000\t0.400000
+4\t0.300000\t0.200000\t0.100000
+"""
+
+# A guide whose seed (positions 2-8) is TACGCGC. Target-sense core = revcomp(TACGCG).
+GUIDE = "ATACGCGCGCATCTGACTGTA"
+
+
+def _research_config():
+    return load_config(
+        "public", overrides={"compliance": {"research_only_enabled": ["viennarna"]}}
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Parsing
+# --------------------------------------------------------------------------- #
+
+
+def test_parse_lunp_reads_rows_and_columns():
+    profile = parse_lunp(LUNP, transcript_id="T1")
+    assert profile.length == 4
+    assert profile.max_unpaired == 3
+    assert profile.unpaired(1, 1) == pytest.approx(0.9)
+    assert profile.unpaired(3, 3) == pytest.approx(0.4)
+
+
+def test_na_entries_are_absent_not_zero():
+    """`l > i` is undefined, not 'certainly paired'."""
+    profile = parse_lunp(LUNP, transcript_id="T1")
+    assert profile.unpaired(1, 2) is None
+    assert profile.unpaired(2, 3) is None
+
+
+def test_out_of_range_requests_return_none():
+    profile = parse_lunp(LUNP, transcript_id="T1")
+    assert profile.unpaired(3, 99) is None   # beyond max_unpaired
+    assert profile.unpaired(999, 1) is None  # beyond the sequence
+    assert profile.unpaired(1, 0) is None
+
+
+def test_empty_output_is_an_error_not_an_empty_profile():
+    with pytest.raises(AccessibilityError, match="no unpaired probabilities"):
+        parse_lunp("#unpaired probabilities\n", transcript_id="T1")
+
+
+def test_nan_is_treated_as_absent():
+    profile = UnpairedProfile(
+        transcript_id="T", length=1, max_unpaired=1,
+        values={1: {1: float("nan")}},
+    )
+    assert profile.unpaired(1, 1) is None
+
+
+# --------------------------------------------------------------------------- #
+# Clearance gate on the engine
+# --------------------------------------------------------------------------- #
+
+
+def test_engine_refuses_to_construct_without_a_declaration():
+    """Gate 2 of §5.1, at the point of use."""
+    with pytest.raises(ClearanceError, match="was not declared"):
+        RNAplfoldEngine(config=load_config("public"))
+
+
+def test_engine_constructs_when_declared():
+    engine = RNAplfoldEngine(config=_research_config())
+    assert "RESEARCH-ONLY" in engine.describe()["clearance"]
+
+
+def test_engine_is_pinned_by_digest_not_tag():
+    """A tag can be re-pushed; reproducibility (principle 4) depends on a digest."""
+    assert "@sha256:" in RNAplfoldEngine(config=_research_config()).image
+
+
+# --------------------------------------------------------------------------- #
+# Lookup
+# --------------------------------------------------------------------------- #
+
+
+def test_lookup_distinguishes_unfolded_from_unmeasured():
+    lookup = AccessibilityLookup()
+    lookup.add_profile(parse_lunp(LUNP, transcript_id="T1"), [(3, 3)])
+    assert lookup.has_transcript("T1")
+    assert not lookup.has_transcript("T2")
+    assert lookup.unpaired("T1", 3, 3) == pytest.approx(0.4)
+    assert lookup.unpaired("T1", 1, 2) is None
+
+
+def test_lookup_roundtrips_through_disk(tmp_path):
+    lookup = AccessibilityLookup()
+    lookup.add_profile(parse_lunp(LUNP, transcript_id="T1"), [(3, 3), (2, 1)])
+    path = tmp_path / "acc.tsv"
+    lookup.save(path)
+    back = AccessibilityLookup.load(path)
+    assert back.values == lookup.values
+    assert back.transcripts == lookup.transcripts
+
+
+def test_a_folded_transcript_with_no_values_survives_the_roundtrip(tmp_path):
+    """Otherwise it would read back as 'never folded', which means the opposite."""
+    lookup = AccessibilityLookup(values={}, transcripts={"T_empty"})
+    path = tmp_path / "acc.tsv"
+    lookup.save(path)
+    assert AccessibilityLookup.load(path).has_transcript("T_empty")
+
+
+def test_saved_file_is_byte_identical_for_the_same_input(tmp_path):
+    a, b = tmp_path / "a.tsv", tmp_path / "b.tsv"
+    first = AccessibilityLookup(
+        values={("T2", 5, 1): 0.5, ("T1", 3, 3): 0.4}, transcripts={"T1", "T2"}
+    )
+    second = AccessibilityLookup(
+        values={("T1", 3, 3): 0.4, ("T2", 5, 1): 0.5}, transcripts={"T2", "T1"}
+    )
+    first.save(a)
+    second.save(b)
+    assert a.read_bytes() == b.read_bytes()
+
+
+# --------------------------------------------------------------------------- #
+# Site requests
+# --------------------------------------------------------------------------- #
+
+
+def test_site_requests_cover_the_site_and_its_context():
+    region = "AAAA" + "CGCGTA" + "AAAA"  # revcomp(TACGCG) = CGCGTA
+    requests = site_requests(GUIDE, region, context_lengths=(1, 8))
+    assert requests, "expected at least one seed site"
+    lengths = {length for _, length in requests}
+    assert {1, 8} <= lengths
+
+
+def test_no_sites_means_no_requests():
+    assert site_requests(GUIDE, "TTTTTTTTTTTTTTTTTTTT") == []
+
+
+# --------------------------------------------------------------------------- #
+# The family's absence policy — the part most likely to go wrong silently
+# --------------------------------------------------------------------------- #
+
+
+def _family(lookup, utrs):
+    return StructureFamily(lookup=lookup, utrs=utrs, context_lengths=(1, 8))
+
+
+def test_an_unfolded_transcript_is_flagged_as_such():
+    family = _family(AccessibilityLookup(), {"T1": "ACGT" * 10})
+    values = family.compute(Instance(compound_id="c", transcript_id="T1", guide=GUIDE))
+    assert values["struct_unfolded"] == 1.0
+    assert values["struct_present"] == 0.0
+    assert values["struct_site_acc_max"] == ABSENT_FILL
+
+
+def test_a_folded_transcript_with_no_site_is_different_from_an_unfolded_one():
+    """'nothing to be accessible' and 'we did not look' are opposites."""
+    lookup = AccessibilityLookup(transcripts={"T1"})
+    family = _family(lookup, {"T1": "TTTTTTTTTTTTTTTTTTTT"})
+    values = family.compute(Instance(compound_id="c", transcript_id="T1", guide=GUIDE))
+    assert values["struct_unfolded"] == 0.0     # we DID look
+    assert values["struct_present"] == 0.0      # and found nothing
+    assert values["struct_n_sites_scored"] == 0.0
+
+
+def test_a_scored_site_reports_its_accessibility():
+    region = "AAAA" + "CGCGTA" + "AAAA"
+    requests = site_requests(GUIDE, region, context_lengths=(1, 8))
+    lookup = AccessibilityLookup(transcripts={"T1"})
+    for end, length in requests:
+        lookup.values[("T1", end, length)] = 0.42
+    family = _family(lookup, {"T1": region})
+    values = family.compute(Instance(compound_id="c", transcript_id="T1", guide=GUIDE))
+    assert values["struct_present"] == 1.0
+    assert values["struct_unfolded"] == 0.0
+    assert values["struct_site_acc_max"] == pytest.approx(0.42)
+    assert values["struct_n_sites_scored"] >= 1.0
+
+
+def test_max_reports_the_most_accessible_of_several_sites():
+    region = "AAAA" + "CGCGTA" + "AAAAAAAA" + "CGCGTA" + "AAAA"
+    requests = sorted(set(site_requests(GUIDE, region, context_lengths=(1, 8))))
+    lookup = AccessibilityLookup(transcripts={"T1"})
+    # Give the two sites different accessibilities.
+    ends = sorted({end for end, _ in requests})
+    for end, length in requests:
+        lookup.values[("T1", end, length)] = 0.1 if end == ends[0] else 0.9
+    family = _family(lookup, {"T1": region})
+    values = family.compute(Instance(compound_id="c", transcript_id="T1", guide=GUIDE))
+    assert values["struct_site_acc_max"] == pytest.approx(0.9)
+    assert values["struct_site_acc_mean"] < values["struct_site_acc_max"]
+
+
+def test_every_column_is_finite_in_every_branch():
+    """FeatureSet.build rejects non-finite values; prove no branch can emit one."""
+    region = "AAAA" + "CGCGTA" + "AAAA"
+    cases = [
+        (_family(AccessibilityLookup(), {"T1": region}), "T1"),                     # unfolded
+        (_family(AccessibilityLookup(transcripts={"T1"}), {"T1": "TTTT"}), "T1"),   # no site
+        (_family(AccessibilityLookup(transcripts={"T1"}), {}), "T1"),               # no UTR
+    ]
+    for family, transcript in cases:
+        values = family.compute(
+            Instance(compound_id="c", transcript_id=transcript, guide=GUIDE)
+        )
+        assert set(values) == set(family.columns)
+        assert all(math.isfinite(v) for v in values.values())
+
+
+def test_the_family_declares_its_research_only_provenance():
+    family = _family(AccessibilityLookup(), {})
+    assert "RESEARCH-ONLY" in family.describe()["clearance"]
+
+
+# --------------------------------------------------------------------------- #
+# build_lookup
+# --------------------------------------------------------------------------- #
+
+
+class _StubEngine:
+    """Returns a flat profile, so build_lookup can be tested without a container."""
+
+    name = "stub"
+
+    def __init__(self, value=0.5):
+        self.value = value
+        self.seen: list[str] = []
+
+    def profiles(self, sequences):
+        for transcript_id, sequence in sequences:
+            self.seen.append(transcript_id)
+            yield UnpairedProfile(
+                transcript_id=transcript_id,
+                length=len(sequence),
+                max_unpaired=15,
+                values={
+                    i: {l: self.value for l in range(1, 16)}
+                    for i in range(1, len(sequence) + 1)
+                },
+            )
+
+    def describe(self):
+        return {"engine": "stub"}
+
+
+def test_build_lookup_folds_only_transcripts_with_sites():
+    region = "AAAA" + "CGCGTA" + "AAAA"
+    utrs = {"with_site": region, "no_site": "TTTTTTTTTTTT"}
+    engine = _StubEngine()
+    lookup = build_lookup(engine, {"with_site": [GUIDE], "no_site": [GUIDE]}, utrs)
+    assert engine.seen == ["with_site"]
+    assert lookup.has_transcript("with_site")
+    assert not lookup.has_transcript("no_site")
+
+
+def test_build_lookup_is_deterministic_in_order():
+    region = "AAAA" + "CGCGTA" + "AAAA"
+    utrs = {f"T{i}": region for i in range(5)}
+    guides = {t: [GUIDE] for t in utrs}
+    first, second = _StubEngine(), _StubEngine()
+    build_lookup(first, guides, utrs)
+    build_lookup(second, dict(reversed(list(guides.items()))), utrs)
+    assert first.seen == second.seen == sorted(utrs)
+
+
+# --------------------------------------------------------------------------- #
+# Integration with FeatureSet / ablation
+# --------------------------------------------------------------------------- #
+
+
+def test_structure_can_be_ablated_out_of_a_feature_set():
+    from sirna_ot.features.sequence import SequenceFeatures
+
+    region = "AAAA" + "CGCGTA" + "AAAA"
+    full = FeatureSet(
+        families=(SequenceFeatures(), _family(AccessibilityLookup(), {"T1": region}))
+    )
+    assert "structure" in full.names
+    without = full.without("structure")
+    assert "structure" not in without.names
+    assert not any(c.startswith("struct_") for c in without.columns)
+    # And leave-one-out yields it.
+    assert "structure" in dict(full.ablations())
+
+
+@pytest.mark.docker
+def test_rnaplfold_runs_for_real():
+    engine = RNAplfoldEngine(config=_research_config(), batch_size=4)
+    sequences = [("T1", "GCAUCUGACUGUAGCAUCUGACUGUAAAAAAAGGGCCCAAAUUUGGGCCC")]
+    profiles = list(engine.profiles(sequences))
+    assert len(profiles) == 1
+    profile = profiles[0]
+    assert profile.transcript_id == "T1"
+    value = profile.unpaired(20, 1)
+    assert value is not None and 0.0 <= value <= 1.0
