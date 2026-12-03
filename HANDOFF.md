@@ -17,15 +17,11 @@ Continuity file for picking up this project in a new session. Updated **2026-12-
 
 ## ⏳ IN FLIGHT  (updated 2026-12-03)
 
-### 1. External CRISPRi signature availability -- RESEARCH AGENT RUNNING
+### 1. External CRISPRi signature -- ✅ RESEARCHED. It does NOT rescue §5.5. Nothing to run.
 
-Looking for per-gene downstream knockdown signatures (processed DE tables, not raw
-counts) for the nine DeepRNAi targets -- EIF1AX, INHBE, NCL, SULT1A4, TRUB1, APOC1,
-EDEM2, SLC29A1, ZHX2 -- preferably in **HepG2**. Candidates: Nadig et al. genome-scale
-Perturb-seq (reportedly covers HepG2), Replogle 2022 (`gwps.wi.mit.edu`, K562/RPE1),
-scPerturb, Virtual Cell Challenge 2025. If it had not returned by the time you read this,
-re-run the search; **this is the one thing that could still rescue §5.5**, because an
-external signature is independent of our project/batch structure.
+Answer recorded in §5.6. Short version: **no genome-scale HepG2 Perturb-seq exists**, so
+the external route gives 2 of our 9 genes in the right cell line or 8 in the wrong one.
+Do not spend the download.
 
 ### 2. Team briefing deck -- NOT STARTED
 
@@ -255,6 +251,53 @@ it contributes no labels.** Do not spend time mining it.
 
 ## 5. Decisions already made — do not relitigate
 
+### 5.6 The external CRISPRi route does not rescue §5.5 either (researched 2026-12-03)
+
+§5.5 ends by naming two things that could settle the downstream-of-target question. The
+first -- an external CRISPRi signature independent of our batch structure -- was
+researched. **It is not available at the coverage we would need.**
+
+**The binding constraint is structural.** The HepG2 and Jurkat arms of Nadig et al. 2025
+are **DepMap common-essential libraries**, not genome-scale. Our targets are liver genes
+and mostly not essential, so they were never perturbed. The genome-scale arm (Replogle
+2022) is **K562 only**.
+
+| gene | HepG2 | fallback |
+|---|---|---|
+| **EIF1AX** | ✅ ready now | K562, RPE1 |
+| **NCL** | ⚠ in the Nadig screen but dropped by the only processed table; ENCODE `ENCSR013PBS` has HepG2 bulk RNA-seq | K562 |
+| INHBE, TRUB1, APOC1, EDEM2, SLC29A1, ZHX2 | ❌ never targeted | K562 GWPS only |
+| **SULT1A4** | ❌ **unobtainable** | ❌ nowhere |
+
+**SULT1A4 is unobtainable, not merely missing.** It is an inverted 16p11.2 duplication
+with sequence identical to SULT1A3, so no CRISPRi guide addresses it distinctly and the
+library designers kept only SULT1A3. It is also absent from every *readout* space. Do not
+silently substitute SULT1A3.
+
+**A second trap in the K562 fallback:** INHBE, EDEM2, ZHX2 and SULT1A4 are not *measured
+genes* in the K562 GWPS readout space either. So K562 is wrong twice -- wrong cell type,
+and a readout space missing the liver genes.
+
+**The finding that matters most, and it is a prediction about the experiment we did not
+run.** The agent pulled the one usable HepG2 signature live (EIF1AX, 6,642 rows,
+self-knockdown log2FC -2.95 at p_adj 5.2e-33, 60 downstream genes at FDR<0.05) and the top
+hits are `PSMA7`, `EEF1A1`, `RPL7`, `RPL6`, `SNHG5`, `TPT1`, `RPS27A` -- **proteasome and
+ribosomal protein genes.** That is exactly the housekeeping/stress axis §5.4 flags as the
+baseline that decides this. On that evidence the external signature would likely have been
+**competitive with its own control**, i.e. the same null §5.5 reached by another route.
+
+**Verdict: do not spend the 865 MB.** n=9 was already "a diagnostic, not a result"; n=2
+in-context is not worth it. **The remaining way to settle this is client data where
+project != target** -- which is now a concrete line item for the data-design ask.
+
+Sources, for whoever revisits: Arc Institute PIE DE tables
+(`huggingface.co/datasets/arcinstitute/PIE_replogle_nadig_essential`, per-cell-line
+Parquet, **declares no licence** -- flag before use); Replogle 2022 processed pseudobulk
+(figshare+ `10.25452/figshare.plus.20029387`, CC BY 4.0) and AD p-values
+(`10.25452/figshare.plus.21632564`, CC0); GEO `GSE264667` is **raw counts only**; ENCODE
+`ENCSR013PBS` (NCL in HepG2, unrestricted terms) is the cheapest route to NCL. scPerturb
+and the Virtual Cell Challenge were both ruled out.
+
 ### 5.5 ⚠ Downstream-of-target does NOT explain the residual (tested 2026-12-03)
 
 `scripts/downstream_evidence.py`, reports in `reports/downstream_evidence*.json`.
@@ -312,8 +355,9 @@ structure.** Do not fill `exclude_pathway_genes` from it and do not quote the 6 
 "downstream biology".
 
 **What would settle it** — either is a real experiment, not a re-analysis:
-1. An **external** CRISPRi Perturb-seq signature (independent of our batch structure;
-   Nadig/Replogle covers HepG2). Availability was being researched when this was written.
+1. ~~An external CRISPRi Perturb-seq signature.~~ **Researched and ruled out -- see
+   §5.6.** No genome-scale HepG2 screen exists; coverage is 2 of 9 genes in the right
+   cell line.
 2. **Client data where project != target**, which breaks the confound by design. Worth
    stating in the data-design ask: *projects that each span more than one target gene are
    substantially more informative than projects that do not.*
